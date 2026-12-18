@@ -31,3 +31,33 @@ jobs:
           name: UMTMusic-unsigned
           path: androidApp/build/outputs/apk/release/*universal*.apk
           if-no-files-found: error
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: 21
+      - name: Check repository sources
+        run: |
+          touch local.properties
+          bash scripts/umt-prepare.sh
+          bash scripts/umt-prepare.sh
+          git ls-files --recurse-submodules -z '*.sh' | xargs -0 -n1 bash -n
+          python3 scripts/check-sources.py
+      - name: Run shared and desktop unit tests
+        run: |
+          ./gradlew exportLibraryDefinitions
+          ./gradlew :data:jvmTest :composeApp:jvmTest --max-workers=2 --continue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-test-reports
+          path: |
+            core/data/build/test-results/jvmTest/*.xml
+            composeApp/build/test-results/jvmTest/*.xml

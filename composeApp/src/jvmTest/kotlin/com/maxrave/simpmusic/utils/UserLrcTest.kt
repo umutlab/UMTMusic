@@ -7,6 +7,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class UserLrcTest {
+    @Test
+    fun extremeOffsetsAreRejected() {
+        for (offset in listOf(Long.MIN_VALUE, Long.MAX_VALUE, -60_000_000L, 60_000_000L)) {
+            val result = checkUserLrc("[offset:$offset]\n[00:01.00] a")
+            assertNull(result.lyrics)
+            assertEquals(Kind.BAD_OFFSET, result.problems.single().kind)
+        }
+    }
+
     private fun lyrics(text: String) = checkNotNull(checkUserLrc(text).lyrics) { checkUserLrc(text).problems.toString() }
 
     private fun problems(text: String) = checkUserLrc(text).problems.map { Triple(it.kind, it.line, it.value) }
@@ -16,14 +25,14 @@ class UserLrcTest {
         val result = lyrics("[ti:Song]\n[ar:Artist]\n[00:12.30] First line\n[00:15.80] Second line")
         assertEquals("LINE_SYNCED", result.syncType)
         assertEquals(listOf("12300", "15800"), result.lines!!.map { it.startTimeMs })
-        assertEquals(listOf("First line", "Second line"), result.lines!!.map { it.words })
+        assertEquals(listOf("First line", "Second line"), result.lines.map { it.words })
     }
 
     @Test
     fun `plays a line at every time it carries, in time order`() {
         val result = lyrics("[00:22.40][01:05.20] Chorus\n[00:30.00] Verse")
         assertEquals(listOf("22400", "30000", "65200"), result.lines!!.map { it.startTimeMs })
-        assertEquals(listOf("Chorus", "Verse", "Chorus"), result.lines!!.map { it.words })
+        assertEquals(listOf("Chorus", "Verse", "Chorus"), result.lines.map { it.words })
     }
 
     @Test
@@ -52,14 +61,14 @@ class UserLrcTest {
     fun `accepts short times and writes them in full`() {
         val result = lyrics("[0:05] a\n[00:06.3]<0:06.3>b")
         assertEquals(listOf("5000", "6300"), result.lines!!.map { it.startTimeMs })
-        assertEquals("<00:06.30>b", result.lines!![1].words)
+        assertEquals("<00:06.30>b", result.lines[1].words)
     }
 
     @Test
     fun `offset makes every time sooner and never below zero`() {
         val result = lyrics("[offset:+250]\n[00:00.10] a\n[00:01.00]<00:01.00>b")
         assertEquals(listOf("0", "750"), result.lines!!.map { it.startTimeMs })
-        assertEquals("<00:00.75>b", result.lines!![1].words)
+        assertEquals("<00:00.75>b", result.lines[1].words)
         assertEquals("1500", lyrics("[offset:-500]\n[00:01.00] a").lines!!.single().startTimeMs)
     }
 

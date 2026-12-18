@@ -97,6 +97,10 @@ fun checkUserLrc(text: String): UserLrcCheck {
             val (key, value) = tag.destructured
             if (key.equals("offset", ignoreCase = true)) {
                 val parsed = value.trim().toLongOrNull() ?: return@forEachIndexed problem(UserLrcProblem.Kind.BAD_OFFSET, value.trim())
+                // Reject offsets outside the three-digit minute range supported by this parser.
+                if (parsed !in -59_999_999L..59_999_999L) {
+                    return@forEachIndexed problem(UserLrcProblem.Kind.BAD_OFFSET, value.trim())
+                }
                 offsetMs = parsed
             }
             marks += UserLrcMark(UserLrcMark.Kind.TAG, base, base + body.length)

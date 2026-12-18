@@ -1,6 +1,7 @@
 package com.maxrave.simpmusic.viewModel
 
 import androidx.lifecycle.viewModelScope
+import com.maxrave.simpmusic.extension.isValidProxyPort
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -1301,7 +1302,7 @@ class SettingsViewModel(
         host: String,
         port: Int,
     ) {
-        log("setProxy: $proxyType, $host, $port")
+        if (!isValidProxyPort(port)) return
         viewModelScope.launch {
             dataStoreManager.setProxyType(proxyType)
             dataStoreManager.setProxyHost(host)
@@ -1313,7 +1314,6 @@ class SettingsViewModel(
         username: String,
         password: String,
     ) {
-        log("setProxyCredentials: username=$username")
         viewModelScope.launch {
             dataStoreManager.setProxyUsername(username)
             dataStoreManager.setProxyPassword(password)

@@ -135,6 +135,7 @@ import com.maxrave.simpmusic.extension.bytesToMB
 import com.maxrave.simpmusic.extension.displayString
 import com.maxrave.simpmusic.extension.isTwoLetterCode
 import com.maxrave.simpmusic.extension.isValidProxyHost
+import com.maxrave.simpmusic.extension.isValidProxyPort
 import com.maxrave.simpmusic.extension.titleMarquee
 import com.maxrave.simpmusic.getPlatform
 import com.maxrave.simpmusic.ui.component.ActionButton
@@ -1681,7 +1682,7 @@ fun SettingScreen(
                                                         label = runBlocking { getString(Res.string.proxy_port) },
                                                         value = proxyPort.toString(),
                                                         verifyCodeBlock = {
-                                                            (it.toIntOrNull() != null) to runBlocking { getString(Res.string.invalid_port) }
+                                                            isValidProxyPort(it.toIntOrNull() ?: 0) to runBlocking { getString(Res.string.invalid_port) }
                                                         },
                                                     ),
                                                 confirm =

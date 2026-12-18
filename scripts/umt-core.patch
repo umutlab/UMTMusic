@@ -1,0 +1,420 @@
+diff --git a/data/src/androidMain/kotlin/com/maxrave/data/mediaservice/MediaServiceHandlerImpl.kt b/data/src/androidMain/kotlin/com/maxrave/data/mediaservice/MediaServiceHandlerImpl.kt
+index 19d96c8..954b8e0 100644
+--- a/data/src/androidMain/kotlin/com/maxrave/data/mediaservice/MediaServiceHandlerImpl.kt
++++ b/data/src/androidMain/kotlin/com/maxrave/data/mediaservice/MediaServiceHandlerImpl.kt
+@@ -674,7 +674,7 @@ internal class MediaServiceHandlerImpl(
+                         var thumbUrl =
+                             track?.thumbnails?.lastOrNull()?.url
+                                 ?: songEntity.thumbnails
+-                                ?: "http://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg"
++                                ?: "https://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg"
+                         Logger.d(TAG, "getDataOfNowPlayingState before: $thumbUrl")
+                         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+                         Logger.d(TAG, "getDataOfNowPlayingState: $thumbUrl")
+@@ -717,7 +717,7 @@ internal class MediaServiceHandlerImpl(
+                         _controlState.update { it.copy(isLiked = false) }
+                         var thumbUrl =
+                             track?.thumbnails?.lastOrNull()?.url
+-                                ?: "http://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg"
++                                ?: "https://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg"
+                         Logger.d(TAG, "getDataOfNowPlayingState before: $thumbUrl")
+                         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+                         val songEntity =
+@@ -1491,15 +1491,11 @@ internal class MediaServiceHandlerImpl(
+                         }
+                     Logger.w("Check loadMore", longId.toString())
+                     if (continuation.startsWith("SHUFFLE")) {
+-                        val regex = Regex("(?<=SHUFFLE)\\d+(?=_)")
+-                        var offset = regex.find(continuation)?.value?.toInt() ?: return@launch
+-                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
+-                        val rowIds = fromStringToListInt(posString) ?: return@launch
+-                        val theLastLoad = 50 * (offset + 1) >= rowIds.size
++                        val page = shufflePage(continuation, ::fromStringToListInt) ?: return@launch
+                         localPlaylistRepository
+                             .getPlaylistPairSongByRowIds(
+                                 longId,
+-                                rowIds.subList(50 * offset, if (theLastLoad) rowIds.size else 50 * (offset + 1)),
++                                page.ids,
+                             ).singleOrNull()
+                             ?.let { pair ->
+                                 Logger.w("Check loadMore response", pair.size.toString())
+@@ -1507,17 +1503,11 @@ internal class MediaServiceHandlerImpl(
+                                     if (songs.isNotEmpty()) {
+                                         delay(300)
+                                         loadMoreCatalog(songs.toArrayListTrack())
+-                                        offset++
+                                         _queueData.update {
+                                             it.copy(
+                                                 data =
+                                                     it.data.copy(
+-                                                        continuation =
+-                                                            if (!theLastLoad) {
+-                                                                "SHUFFLE${offset}_$posString"
+-                                                            } else {
+-                                                                null
+-                                                            },
++                                                        continuation = page.next,
+                                                     ),
+                                             )
+                                         }
+@@ -1897,7 +1887,7 @@ internal class MediaServiceHandlerImpl(
+             val track = listTrack[i]
+             var thumbUrl =
+                 track.thumbnails?.lastOrNull()?.url
+-                    ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                    ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+             thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+             val artistName: String = track.artists.toListName().connectArtists()
+             val isSong =
+@@ -2041,7 +2031,7 @@ internal class MediaServiceHandlerImpl(
+                 if (track == current) continue
+                 var thumbUrl =
+                     track.thumbnails?.lastOrNull()?.url
+-                        ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                        ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+                 thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+                 val isSong =
+                     (
+@@ -2266,7 +2256,7 @@ internal class MediaServiceHandlerImpl(
+         var inserted: Pair<Int, Track>? = null
+         var thumbUrl =
+             track.thumbnails?.lastOrNull()?.url
+-                ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+         val artistName: String = track.artists.toListName().connectArtists()
+         val isSong =
+diff --git a/data/src/commonMain/kotlin/com/maxrave/data/mapping/Mapping.kt b/data/src/commonMain/kotlin/com/maxrave/data/mapping/Mapping.kt
+index 1051212..03b3d17 100644
+--- a/data/src/commonMain/kotlin/com/maxrave/data/mapping/Mapping.kt
++++ b/data/src/commonMain/kotlin/com/maxrave/data/mapping/Mapping.kt
+@@ -227,7 +227,7 @@ internal fun YouTubeInitialPage.toTrack(): Track {
+                 ),
+             ),
+         duration = initialPage.videoDetails?.lengthSeconds,
+-        durationSeconds = initialPage.videoDetails?.lengthSeconds?.toInt() ?: 0,
++        durationSeconds = initialPage.videoDetails?.lengthSeconds?.toIntOrNull() ?: 0,
+         isAvailable = false,
+         isExplicit = false,
+         likeStatus = null,
+diff --git a/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt b/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
+index 6345e9c..67b27f7 100644
+--- a/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
++++ b/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
+@@ -366,7 +366,7 @@ internal class StreamRepositoryImpl(
+                                     ?.audioConfig
+                                     ?.loudnessDb
+                                     ?.toFloat(),
+-                            lengthSeconds = response.videoDetails?.lengthSeconds?.toInt(),
++                            lengthSeconds = durationSecond,
+                             playbackTrackingVideostatsPlaybackUrl =
+                                 response.playbackTracking?.videostatsPlaybackUrl?.baseUrl?.replace(
+                                     "https://s.youtube.com",
+diff --git a/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt b/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
+index 416590c..d0d7eca 100644
+--- a/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
++++ b/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
+@@ -730,7 +730,7 @@ class SharedMediaPlayerHandler(
+                                 Regex("=w\\d+-h\\d+").replace(
+                                     track?.thumbnails?.lastOrNull()?.url
+                                         ?: songEntity.thumbnails
+-                                        ?: "http://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
++                                        ?: "https://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
+                                     "=w544-h544",
+                                 )
+                             if (songEntity.thumbnails != thumbUrl) {
+@@ -760,7 +760,7 @@ class SharedMediaPlayerHandler(
+                             val thumbUrl =
+                                 Regex("=w\\d+-h\\d+").replace(
+                                     track?.thumbnails?.lastOrNull()?.url
+-                                        ?: "http://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
++                                        ?: "https://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
+                                     "=w544-h544",
+                                 )
+                             val newSong =
+@@ -1517,15 +1517,11 @@ class SharedMediaPlayerHandler(
+                         }
+                     Logger.w("Check loadMore", longId.toString())
+                     if (continuation.startsWith("SHUFFLE")) {
+-                        val regex = Regex("(?<=SHUFFLE)\\d+(?=_)")
+-                        var offset = regex.find(continuation)?.value?.toInt() ?: return@launch
+-                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
+-                        val rowIds = fromStringToListInt(posString) ?: return@launch
+-                        val theLastLoad = 50 * (offset + 1) >= rowIds.size
++                        val page = shufflePage(continuation, ::fromStringToListInt) ?: return@launch
+                         localPlaylistRepository
+                             .getPlaylistPairSongByRowIds(
+                                 longId,
+-                                rowIds.subList(50 * offset, if (theLastLoad) rowIds.size else 50 * (offset + 1)),
++                                page.ids,
+                             ).singleOrNull()
+                             ?.let { pair ->
+                                 Logger.w("Check loadMore response", pair.size.toString())
+@@ -1533,17 +1529,11 @@ class SharedMediaPlayerHandler(
+                                     if (songs.isNotEmpty()) {
+                                         delay(300)
+                                         loadMoreCatalog(songs.toArrayListTrack())
+-                                        offset++
+                                         _queueData.update {
+                                             it.copy(
+                                                 data =
+                                                     it.data.copy(
+-                                                        continuation =
+-                                                            if (!theLastLoad) {
+-                                                                "SHUFFLE${offset}_$posString"
+-                                                            } else {
+-                                                                null
+-                                                            },
++                                                        continuation = page.next,
+                                                     ),
+                                             )
+                                         }
+@@ -1924,7 +1914,7 @@ class SharedMediaPlayerHandler(
+             val track = listTrack[i]
+             var thumbUrl =
+                 track.thumbnails?.lastOrNull()?.url
+-                    ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                    ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+             if (thumbUrl.contains("w120")) {
+                 thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+             }
+@@ -2070,7 +2060,7 @@ class SharedMediaPlayerHandler(
+                 if (track == current) continue
+                 var thumbUrl =
+                     track.thumbnails?.lastOrNull()?.url
+-                        ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                        ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+                 if (thumbUrl.contains("w120")) {
+                     thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+                 }
+@@ -2288,7 +2278,7 @@ class SharedMediaPlayerHandler(
+         var inserted: Pair<Int, Track>? = null
+         var thumbUrl =
+             track.thumbnails?.lastOrNull()?.url
+-                ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+         val artistName: String = track.artists.toListName().connectArtists()
+         val isSong =
+diff --git a/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt b/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
+index dbd15df..a5fbd60 100644
+--- a/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
++++ b/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
+@@ -788,7 +788,7 @@ class JvmMediaPlayerHandlerImpl(
+                                 Regex("=w\\d+-h\\d+").replace(
+                                     track?.thumbnails?.lastOrNull()?.url
+                                         ?: songEntity.thumbnails
+-                                        ?: "http://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
++                                        ?: "https://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
+                                     "=w544-h544",
+                                 )
+                             if (songEntity.thumbnails != thumbUrl) {
+@@ -818,7 +818,7 @@ class JvmMediaPlayerHandlerImpl(
+                             val thumbUrl =
+                                 Regex("=w\\d+-h\\d+").replace(
+                                     track?.thumbnails?.lastOrNull()?.url
+-                                        ?: "http://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
++                                        ?: "https://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
+                                     "=w544-h544",
+                                 )
+                             val newSong =
+@@ -1584,15 +1584,11 @@ class JvmMediaPlayerHandlerImpl(
+                         }
+                     Logger.w("Check loadMore", longId.toString())
+                     if (continuation.startsWith("SHUFFLE")) {
+-                        val regex = Regex("(?<=SHUFFLE)\\d+(?=_)")
+-                        var offset = regex.find(continuation)?.value?.toInt() ?: return@launch
+-                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
+-                        val rowIds = fromStringToListInt(posString) ?: return@launch
+-                        val theLastLoad = 50 * (offset + 1) >= rowIds.size
++                        val page = shufflePage(continuation, ::fromStringToListInt) ?: return@launch
+                         localPlaylistRepository
+                             .getPlaylistPairSongByRowIds(
+                                 longId,
+-                                rowIds.subList(50 * offset, if (theLastLoad) rowIds.size else 50 * (offset + 1)),
++                                page.ids,
+                             ).singleOrNull()
+                             ?.let { pair ->
+                                 Logger.w("Check loadMore response", pair.size.toString())
+@@ -1600,17 +1596,11 @@ class JvmMediaPlayerHandlerImpl(
+                                     if (songs.isNotEmpty()) {
+                                         delay(300)
+                                         loadMoreCatalog(songs.toArrayListTrack())
+-                                        offset++
+                                         _queueData.update {
+                                             it.copy(
+                                                 data =
+                                                     it.data.copy(
+-                                                        continuation =
+-                                                            if (!theLastLoad) {
+-                                                                "SHUFFLE${offset}_$posString"
+-                                                            } else {
+-                                                                null
+-                                                            },
++                                                        continuation = page.next,
+                                                     ),
+                                             )
+                                         }
+@@ -1991,7 +1981,7 @@ class JvmMediaPlayerHandlerImpl(
+             val track = listTrack[i]
+             var thumbUrl =
+                 track.thumbnails?.lastOrNull()?.url
+-                    ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                    ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+             if (thumbUrl.contains("w120")) {
+                 thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+             }
+@@ -2137,7 +2127,7 @@ class JvmMediaPlayerHandlerImpl(
+                 if (track == current) continue
+                 var thumbUrl =
+                     track.thumbnails?.lastOrNull()?.url
+-                        ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                        ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+                 if (thumbUrl.contains("w120")) {
+                     thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+                 }
+@@ -2355,7 +2345,7 @@ class JvmMediaPlayerHandlerImpl(
+         var inserted: Pair<Int, Track>? = null
+         var thumbUrl =
+             track.thumbnails?.lastOrNull()?.url
+-                ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+         val artistName: String = track.artists.toListName().connectArtists()
+         val isSong =
+diff --git a/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt b/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
+index 9f6704d..7fa15cf 100644
+--- a/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
++++ b/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
+@@ -88,7 +88,7 @@ fun SongEntity.toGenericMediaItem(): GenericMediaItem {
+ fun Track.toGenericMediaItem(): GenericMediaItem {
+     var thumbUrl =
+         this.thumbnails?.last()?.url
+-            ?: "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
++            ?: "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
+     if (thumbUrl.contains("w120")) {
+         thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+     }
+diff --git a/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt b/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
+index 37fb9b9..08f5df5 100644
+--- a/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
++++ b/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
+@@ -192,7 +192,7 @@ fun ArrayList<SongsResult>.toListTrack(): ArrayList<Track> {
+ }
+ 
+ fun VideosResult.toTrack(): Track {
+-    val thumb = Thumbnail(720, "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg", 1280)
++    val thumb = Thumbnail(720, "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg", 1280)
+     val thumbList = this.thumbnails ?: mutableListOf(thumb)
+     return Track(
+         album = null,
+diff --git a/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt b/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
+index 6b9c25f..3691e31 100644
+--- a/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
++++ b/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
+@@ -73,7 +73,7 @@ fun SongEntity.toMediaItem(): MediaItem {
+ fun Track.toMediaItem(): MediaItem {
+     var thumbUrl =
+         this.thumbnails?.last()?.url
+-            ?: "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
++            ?: "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
+     if (thumbUrl.contains("w120")) {
+         thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+     }
+diff --git a/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt b/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
+index c70e1ba..37a7309 100644
+--- a/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
++++ b/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
+@@ -704,7 +704,7 @@ class Ytmusic {
+     }
+ 
+     suspend fun getSuggestQuery(query: String) =
+-        httpClient.get("http://suggestqueries.google.com/complete/search") {
++        httpClient.get("https://suggestqueries.google.com/complete/search") {
+             contentType(ContentType.Application.Json)
+             parameter("client", "firefox")
+             parameter("ds", "yt")
+@@ -1294,7 +1294,7 @@ class Ytmusic {
+                     try {
+                         head(url) {
+                             header("User-Agent", DOWNLOAD_USER_AGENT)
+-                        }.headers[HttpHeaders.ContentLength]?.toLong() ?: 0L
++                        }.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0 } ?: 0L
+                     } catch (e: Exception) {
+                         0L
+                     }
+@@ -1491,7 +1491,7 @@ class Ytmusic {
+                 val length =
+                     head(url) {
+                         header("User-Agent", DOWNLOAD_USER_AGENT)
+-                    }.headers[HttpHeaders.ContentLength]?.toLong() ?: 0
++                    }.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0 } ?: 0
+ 
+                 coroutineScope {
+                     val downloadJob =
+diff --git a/data/src/commonMain/kotlin/com/maxrave/data/mediaservice/ShufflePage.kt b/data/src/commonMain/kotlin/com/maxrave/data/mediaservice/ShufflePage.kt
+new file mode 100644
+index 0000000..cf28b45
+--- /dev/null
++++ b/data/src/commonMain/kotlin/com/maxrave/data/mediaservice/ShufflePage.kt
+@@ -0,0 +1,19 @@
++package com.maxrave.data.mediaservice
++
++internal data class ShufflePage(val ids: List<Int>, val next: String?)
++
++internal fun shufflePage(continuation: String, decode: (String) -> List<Int>?): ShufflePage? {
++    if (!continuation.startsWith("SHUFFLE")) return null
++    val separator = continuation.indexOf('_')
++    if (separator <= 7) return null
++    val number = continuation.substring(7, separator)
++    if (number.any { it !in '0'..'9' }) return null
++    val page = number.toIntOrNull() ?: return null
++    val encoded = continuation.substring(separator + 1)
++    val ids = decode(encoded) ?: return null
++    val start = page * 50L
++    if (start >= ids.size) return null
++    val end = minOf(start + 50, ids.size.toLong()).toInt()
++    val next = if (end < ids.size) "SHUFFLE${page + 1}_$encoded" else null
++    return ShufflePage(ids.subList(start.toInt(), end), next)
++}
+diff --git a/data/src/commonTest/kotlin/com/maxrave/data/mediaservice/ShufflePageTest.kt b/data/src/commonTest/kotlin/com/maxrave/data/mediaservice/ShufflePageTest.kt
+new file mode 100644
+index 0000000..614b42a
+--- /dev/null
++++ b/data/src/commonTest/kotlin/com/maxrave/data/mediaservice/ShufflePageTest.kt
+@@ -0,0 +1,35 @@
++package com.maxrave.data.mediaservice
++
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertNull
++
++class ShufflePageTest {
++    @Test
++    fun invalidPagesAreIgnored() {
++        for (token in listOf("SHUFFLE", "SHUFFLE_x", "SHUFFLE-1_x", "SHUFFLE2147483647_x", "SHUFFLE9999999999999_x", "SHUFFLE1_x", "OTHER0_x")) {
++            assertNull(shufflePage(token) { listOf(42) })
++        }
++        assertNull(shufflePage("SHUFFLE0_x") { null })
++        assertNull(shufflePage("SHUFFLE0_x") { emptyList() })
++    }
++
++    @Test
++    fun visitsEveryIdOnceAcrossBoundaries() {
++        for (size in listOf(1, 49, 50, 51, 99, 100, 101)) {
++            val ids = (1..size).reversed().toList()
++            val seen = mutableListOf<Int>()
++            var token: String? = "SHUFFLE0_data"
++            repeat((size + 49) / 50) {
++                val page = checkNotNull(shufflePage(checkNotNull(token)) { encoded ->
++                    assertEquals("data", encoded)
++                    ids
++                })
++                seen.addAll(page.ids)
++                token = page.next
++            }
++            assertNull(token)
++            assertEquals(ids, seen.toList())
++        }
++    }
++}
