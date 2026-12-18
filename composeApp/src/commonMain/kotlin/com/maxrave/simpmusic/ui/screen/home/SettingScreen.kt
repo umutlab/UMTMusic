@@ -803,21 +803,15 @@ fun SettingScreen(
     val hazeState =
         rememberHazeState()
 
-    val checkForUpdateSubtitle by remember {
-        derivedStateOf {
-            if (isCheckingUpdate) {
-                return@derivedStateOf runBlocking { getString(Res.string.checking) }
-            } else {
-                val lastCheckLong = lastCheckUpdate?.toLong() ?: 0L
-                return@derivedStateOf runBlocking {
-                    getString(
-                        Res.string.last_checked_at,
-                        formatLocalTimestamp(lastCheckLong),
-                    )
-                }
-            }
+    val checkForUpdateSubtitle =
+        if (isCheckingUpdate) {
+            stringResource(Res.string.checking)
+        } else {
+            stringResource(
+                Res.string.last_checked_at,
+                formatLocalTimestamp(lastCheckUpdate?.toLongOrNull() ?: 0L),
+            )
         }
-    }
     var showAiModelPicker by rememberSaveable { mutableStateOf(false) }
     var showSecureDnsDialog by rememberSaveable { mutableStateOf(false) }
     var showYouTubeAccountDialog by rememberSaveable {

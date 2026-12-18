@@ -1,0 +1,33 @@
+name: UMTMusic Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: 21
+          cache: gradle
+      - name: Prepare Android fork
+        run: |
+          touch local.properties
+          bash scripts/umt-prepare.sh
+          ./gradlew exportLibraryDefinitions
+      - name: Assemble universal release
+        run: ./gradlew :androidApp:assembleRelease --max-workers=2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UMTMusic-unsigned
+          path: androidApp/build/outputs/apk/release/*universal*.apk
+          if-no-files-found: error

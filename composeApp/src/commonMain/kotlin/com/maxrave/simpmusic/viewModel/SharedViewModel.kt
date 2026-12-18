@@ -1712,6 +1712,11 @@ class SharedViewModel(
         packageName: String,
         signingCerts: List<String>,
     ) {
+        if (packageName == "com.umutlab.umtmusic") {
+            val releaseCert = "b03fd7f98eae561364ab859f785b03211770efd416af7660a33f3c71dcadb8f9"
+            _isOfficialBuild.value = signingCerts.singleOrNull() == releaseCert
+            return
+        }
         if (packageName !in Config.OFFICIAL_PACKAGE_NAMES) {
             _isOfficialBuild.value = false
             return

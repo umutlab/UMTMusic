@@ -49,3 +49,8 @@ sentry.properties
 # Conveyor output directory
 /output/
 /.openidea/
+
+/.umt-local/
+*.pfx
+*.jks
+*.keystore
