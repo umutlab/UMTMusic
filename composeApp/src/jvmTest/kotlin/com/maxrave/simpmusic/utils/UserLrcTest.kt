@@ -24,15 +24,17 @@ class UserLrcTest {
     fun `reads plain lrc into line-synced lyrics and skips id tags`() {
         val result = lyrics("[ti:Song]\n[ar:Artist]\n[00:12.30] First line\n[00:15.80] Second line")
         assertEquals("LINE_SYNCED", result.syncType)
-        assertEquals(listOf("12300", "15800"), result.lines!!.map { it.startTimeMs })
-        assertEquals(listOf("First line", "Second line"), result.lines.map { it.words })
+        val lines = checkNotNull(result.lines)
+        assertEquals(listOf("12300", "15800"), lines.map { it.startTimeMs })
+        assertEquals(listOf("First line", "Second line"), lines.map { it.words })
     }
 
     @Test
     fun `plays a line at every time it carries, in time order`() {
         val result = lyrics("[00:22.40][01:05.20] Chorus\n[00:30.00] Verse")
-        assertEquals(listOf("22400", "30000", "65200"), result.lines!!.map { it.startTimeMs })
-        assertEquals(listOf("Chorus", "Verse", "Chorus"), result.lines.map { it.words })
+        val lines = checkNotNull(result.lines)
+        assertEquals(listOf("22400", "30000", "65200"), lines.map { it.startTimeMs })
+        assertEquals(listOf("Chorus", "Verse", "Chorus"), lines.map { it.words })
     }
 
     @Test
@@ -60,15 +62,17 @@ class UserLrcTest {
     @Test
     fun `accepts short times and writes them in full`() {
         val result = lyrics("[0:05] a\n[00:06.3]<0:06.3>b")
-        assertEquals(listOf("5000", "6300"), result.lines!!.map { it.startTimeMs })
-        assertEquals("<00:06.30>b", result.lines[1].words)
+        val lines = checkNotNull(result.lines)
+        assertEquals(listOf("5000", "6300"), lines.map { it.startTimeMs })
+        assertEquals("<00:06.30>b", lines[1].words)
     }
 
     @Test
     fun `offset makes every time sooner and never below zero`() {
         val result = lyrics("[offset:+250]\n[00:00.10] a\n[00:01.00]<00:01.00>b")
-        assertEquals(listOf("0", "750"), result.lines!!.map { it.startTimeMs })
-        assertEquals("<00:00.75>b", result.lines[1].words)
+        val lines = checkNotNull(result.lines)
+        assertEquals(listOf("0", "750"), lines.map { it.startTimeMs })
+        assertEquals("<00:00.75>b", lines[1].words)
         assertEquals("1500", lyrics("[offset:-500]\n[00:01.00] a").lines!!.single().startTimeMs)
     }
 
