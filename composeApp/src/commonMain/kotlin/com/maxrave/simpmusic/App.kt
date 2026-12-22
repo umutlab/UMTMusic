@@ -101,6 +101,7 @@ import com.maxrave.simpmusic.ui.navigation.destination.player.FullscreenDestinat
 import com.maxrave.simpmusic.ui.navigation.destination.search.SearchDestination
 import com.maxrave.simpmusic.ui.navigation.graph.AppNavigationGraph
 import com.maxrave.simpmusic.ui.screen.MiniPlayer
+import com.maxrave.simpmusic.ui.screen.library.LibraryDynamicPlaylistType
 import com.maxrave.simpmusic.ui.screen.other.UnofficialBuildScreen
 import com.maxrave.simpmusic.ui.screen.player.NowPlayingScreen
 import com.maxrave.simpmusic.ui.screen.player.NowPlayingScreenContent
@@ -115,6 +116,7 @@ import com.maxrave.simpmusic.ui.theme.parseThemeColorHex
 import com.maxrave.simpmusic.ui.theme.scaledSp
 import com.maxrave.simpmusic.ui.theme.typo
 import com.maxrave.simpmusic.utils.LISTEN_TOGETHER_APP_PATH
+import com.maxrave.simpmusic.utils.ProjectLinks
 import com.maxrave.simpmusic.utils.VersionManager
 import com.maxrave.simpmusic.utils.usageScreenName
 import com.maxrave.domain.utils.Telemetry
@@ -122,6 +124,7 @@ import androidx.navigation.toRoute
 import com.maxrave.simpmusic.utils.isAppLinkAvailable
 import com.maxrave.simpmusic.utils.libraryTabOf
 import com.maxrave.simpmusic.utils.normalizedRoomCode
+import com.maxrave.simpmusic.utils.videoIdOf
 import com.maxrave.simpmusic.viewModel.SharedViewModel
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
@@ -367,6 +370,8 @@ fun App(
                                 viewModel.requestLibraryTab(tab)
                                 navController.navigate(LibraryDestination)
                             }
+                        } else if (LibraryDynamicPlaylistType.toTypeOrNull(type) == null) {
+                            viewModel.makeToast(getString(Res.string.this_link_is_not_supported))
                         } else {
                             navController.navigate(LibraryDynamicPlaylistDestination(type = type))
                         }
@@ -425,7 +430,7 @@ fun App(
                 }
             } else {
                 Logger.d("MainActivity", "onCreate: $data")
-                when (val path = data.pathSegments.firstOrNull()) {
+                when (data.pathSegments.firstOrNull()) {
                     "playlist" -> {
                         data
                             .getQueryParameter("list")
@@ -468,18 +473,21 @@ fun App(
                                         Res.string.this_link_is_not_supported,
                                     ),
                                 )
+                                viewModel.setIntent(null)
                             }
                         }
                     }
 
                     else -> {
-                        when {
-                            path == "watch" -> data.getQueryParameter("v")
-                            data.host == "youtu.be" -> path
-                            else -> null
-                        }?.let { videoId ->
+                        val videoId = videoIdOf(data)
+                        if (videoId != null) {
                             viewModel.loadSharedMediaItem(videoId)
+                        } else {
+                            viewModel.makeToast(getString(Res.string.this_link_is_not_supported))
                         }
+                        // Last, since it cancels this effect. Left set, the link would run again each
+                        // time the activity is recreated.
+                        viewModel.setIntent(null)
                     }
                 }
             }
@@ -993,7 +1001,7 @@ fun App(
                                 onClick = {
                                     shouldShowUpdateDialog = false
                                     viewModel.showedUpdateDialog = false
-                                    openUrl("https://simpmusic.org/download")
+                                    openUrl(ProjectLinks.LATEST_RELEASE)
                                 },
                             ) {
                                 Text(

@@ -1,8 +1,27 @@
 diff --git a/data/src/androidMain/kotlin/com/maxrave/data/mediaservice/MediaServiceHandlerImpl.kt b/data/src/androidMain/kotlin/com/maxrave/data/mediaservice/MediaServiceHandlerImpl.kt
-index 19d96c8..954b8e0 100644
+index 19d96c8..2ae8b7d 100644
 --- a/data/src/androidMain/kotlin/com/maxrave/data/mediaservice/MediaServiceHandlerImpl.kt
 +++ b/data/src/androidMain/kotlin/com/maxrave/data/mediaservice/MediaServiceHandlerImpl.kt
-@@ -674,7 +674,7 @@ internal class MediaServiceHandlerImpl(
+@@ -255,6 +255,9 @@ internal class MediaServiceHandlerImpl(
+     private var loudnessEnhancer: LoudnessEnhancer? = null
+     private var secondLoudnessEnhancer: LoudnessEnhancer? = null
+ 
++    /** The session of the track now heard or fading in; see [onAudioSessionChanged]. */
++    private var playingAudioSessionId: Int = PlayerConstants.AUDIO_SESSION_ID_UNSET
++
+     private var skipSilent = false
+ 
+     private var normalizeVolume = false
+@@ -663,6 +666,8 @@ internal class MediaServiceHandlerImpl(
+             )
+         }
+         _format.value = null
++        // An answer still on its way is about the previous track.
++        getSkipSegmentsJob?.cancel()
+         _skipSegments.value = null
+         getDataOfNowPlayingTrackStateJob?.cancel()
+         getDataOfNowPlayingTrackStateJob =
+@@ -674,7 +679,7 @@ internal class MediaServiceHandlerImpl(
                          var thumbUrl =
                              track?.thumbnails?.lastOrNull()?.url
                                  ?: songEntity.thumbnails
@@ -11,7 +30,7 @@ index 19d96c8..954b8e0 100644
                          Logger.d(TAG, "getDataOfNowPlayingState before: $thumbUrl")
                          thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
                          Logger.d(TAG, "getDataOfNowPlayingState: $thumbUrl")
-@@ -717,7 +717,7 @@ internal class MediaServiceHandlerImpl(
+@@ -717,7 +722,7 @@ internal class MediaServiceHandlerImpl(
                          _controlState.update { it.copy(isLiked = false) }
                          var thumbUrl =
                              track?.thumbnails?.lastOrNull()?.url
@@ -20,7 +39,58 @@ index 19d96c8..954b8e0 100644
                          Logger.d(TAG, "getDataOfNowPlayingState before: $thumbUrl")
                          thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
                          val songEntity =
-@@ -1491,15 +1491,11 @@ internal class MediaServiceHandlerImpl(
+@@ -791,21 +796,23 @@ internal class MediaServiceHandlerImpl(
+     }
+ 
+     private fun getSkipSegments(videoId: String) {
++        getSkipSegmentsJob?.cancel()
+         _skipSegments.value = null
+-        coroutineScope.launch {
+-            streamRepository.getSkipSegments(videoId).collect { response ->
+-                when (response) {
+-                    is Resource.Success -> {
+-                        _skipSegments.value = response.data
+-                    }
++        getSkipSegmentsJob =
++            coroutineScope.launch {
++                streamRepository.getSkipSegments(videoId).collect { response ->
++                    when (response) {
++                        is Resource.Success -> {
++                            _skipSegments.value = response.data
++                        }
+ 
+-                    is Resource.Error -> {
+-                        Logger.e(TAG, "getSkipSegments: ${response.message}")
+-                        _skipSegments.value = null
++                        is Resource.Error -> {
++                            Logger.e(TAG, "getSkipSegments: ${response.message}")
++                            _skipSegments.value = null
++                        }
+                     }
+                 }
+             }
+-        }
+     }
+ 
+     private fun getFormat(mediaId: String?) {
+@@ -1462,6 +1469,16 @@ internal class MediaServiceHandlerImpl(
+         }
+     }
+ 
++    /** Ends the load of a shuffled playlist's page; [next] is where the following one starts. */
++    private fun finishPage(next: String?) {
++        _queueData.update {
++            it.copy(
++                queueState = QueueData.StateSource.STATE_INITIALIZED,
++                data = it.data.copy(continuation = next),
++            )
++        }
++    }
++
+     override fun loadMore() {
+         if (queueData.value.queueState == QueueData.StateSource.STATE_INITIALIZING) return
+         // Separate local and remote data
+@@ -1491,39 +1508,25 @@ internal class MediaServiceHandlerImpl(
                          }
                      Logger.w("Check loadMore", longId.toString())
                      if (continuation.startsWith("SHUFFLE")) {
@@ -29,35 +99,57 @@ index 19d96c8..954b8e0 100644
 -                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
 -                        val rowIds = fromStringToListInt(posString) ?: return@launch
 -                        val theLastLoad = 50 * (offset + 1) >= rowIds.size
-+                        val page = shufflePage(continuation, ::fromStringToListInt) ?: return@launch
-                         localPlaylistRepository
-                             .getPlaylistPairSongByRowIds(
-                                 longId,
+-                        localPlaylistRepository
+-                            .getPlaylistPairSongByRowIds(
+-                                longId,
 -                                rowIds.subList(50 * offset, if (theLastLoad) rowIds.size else 50 * (offset + 1)),
-+                                page.ids,
-                             ).singleOrNull()
-                             ?.let { pair ->
-                                 Logger.w("Check loadMore response", pair.size.toString())
-@@ -1507,17 +1503,11 @@ internal class MediaServiceHandlerImpl(
-                                     if (songs.isNotEmpty()) {
-                                         delay(300)
-                                         loadMoreCatalog(songs.toArrayListTrack())
+-                            ).singleOrNull()
+-                            ?.let { pair ->
+-                                Logger.w("Check loadMore response", pair.size.toString())
+-                                songRepository.getSongsByListVideoId(pair.map { it.songId }).lastOrNull()?.let { songs ->
+-                                    if (songs.isNotEmpty()) {
+-                                        delay(300)
+-                                        loadMoreCatalog(songs.toArrayListTrack())
 -                                        offset++
-                                         _queueData.update {
-                                             it.copy(
-                                                 data =
-                                                     it.data.copy(
+-                                        _queueData.update {
+-                                            it.copy(
+-                                                data =
+-                                                    it.data.copy(
 -                                                        continuation =
 -                                                            if (!theLastLoad) {
 -                                                                "SHUFFLE${offset}_$posString"
 -                                                            } else {
 -                                                                null
 -                                                            },
-+                                                        continuation = page.next,
-                                                     ),
-                                             )
-                                         }
-@@ -1897,7 +1887,7 @@ internal class MediaServiceHandlerImpl(
+-                                                    ),
+-                                            )
+-                                        }
+-                                    }
+-                                }
+-                            }
++                        val page = shufflePage(continuation, ::fromStringToListInt)
++                        if (page == null) {
++                            finishPage(next = null)
++                            return@launch
++                        }
++                        val pairs =
++                            localPlaylistRepository
++                                .getPlaylistPairSongByRowIds(longId, page.ids)
++                                .singleOrNull()
++                                .orEmpty()
++                        Logger.w("Check loadMore response", pairs.size.toString())
++                        val songs = songRepository.getSongsByListVideoId(pairs.map { it.songId }).lastOrNull().orEmpty()
++                        if (songs.isNotEmpty()) {
++                            delay(300)
++                            loadMoreCatalog(songs.toArrayListTrack())
++                        }
++                        // Also with nothing to add (the page's songs were removed from the playlist
++                        // meanwhile): left loading, the queue would never ask for another page.
++                        finishPage(next = page.next)
+                     } else if (
+                         continuation.startsWith(ASC) ||
+                         continuation.startsWith(DESC) ||
+@@ -1897,7 +1900,7 @@ internal class MediaServiceHandlerImpl(
              val track = listTrack[i]
              var thumbUrl =
                  track.thumbnails?.lastOrNull()?.url
@@ -66,8 +158,21 @@ index 19d96c8..954b8e0 100644
              thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
              val artistName: String = track.artists.toListName().connectArtists()
              val isSong =
-@@ -2041,7 +2031,7 @@ internal class MediaServiceHandlerImpl(
-                 if (track == current) continue
+@@ -2032,16 +2035,18 @@ internal class MediaServiceHandlerImpl(
+             )
+         }
+         val current = if (index != null) tempQueue.getOrNull(index) else null
+-        chunkedList.forEach { list ->
++        chunkedList.forEachIndexed { chunk, list ->
+             val catalogMetadata: ArrayList<Track> = arrayListOf()
+             Logger.w("SimpleMediaServiceHandler", "Catalog size: ${tempQueue.size}")
+             Logger.w("SimpleMediaServiceHandler", "Skip index: $index")
+             for (i in list.indices) {
+                 val track = list[i]
+-                if (track == current) continue
++                // By position: the same song can stand in a playlist twice, and only this entry is
++                // the one already in the player.
++                if (chunk * 100 + i == index) continue
                  var thumbUrl =
                      track.thumbnails?.lastOrNull()?.url
 -                        ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
@@ -75,7 +180,7 @@ index 19d96c8..954b8e0 100644
                  thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
                  val isSong =
                      (
-@@ -2266,7 +2256,7 @@ internal class MediaServiceHandlerImpl(
+@@ -2266,7 +2271,7 @@ internal class MediaServiceHandlerImpl(
          var inserted: Pair<Int, Track>? = null
          var thumbUrl =
              track.thumbnails?.lastOrNull()?.url
@@ -84,6 +189,78 @@ index 19d96c8..954b8e0 100644
          thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
          val artistName: String = track.artists.toListName().connectArtists()
          val isSong =
+@@ -2496,6 +2501,11 @@ internal class MediaServiceHandlerImpl(
+         }
+     }
+ 
++    override fun onAudioSessionChanged(audioSessionId: Int) {
++        playingAudioSessionId = audioSessionId
++        mayBeNormalizeVolume()
++    }
++
+     override fun mayBeNormalizeVolume() {
+         runBlocking {
+             normalizeVolume = dataStoreManager.normalizeVolume.first() == TRUE
+@@ -2504,23 +2514,28 @@ internal class MediaServiceHandlerImpl(
+             loudnessEnhancer?.enabled = false
+             loudnessEnhancer?.release()
+             loudnessEnhancer = null
++            secondLoudnessEnhancer?.release()
++            secondLoudnessEnhancer = null
+             volumeNormalizationJob?.cancel()
+             player.volume = 1f
+             return
+         }
+ 
+         // Always recreate LoudnessEnhancer because CrossfadeExoPlayerAdapter creates new
+-        // ExoPlayer instances per track, each with a different audio session ID.
+-        // The old LoudnessEnhancer becomes attached to a released session and has no effect.
++        // ExoPlayer instances per track, each with a different audio session ID: the one last
++        // announced by onAudioSessionChanged. The previous enhancer keeps its gain on the outgoing
++        // track, which may still be fading out, and is let go at the next change.
+         // Skip entirely while casting: a Cast session has no local audio session, and
+         // constructing a LoudnessEnhancer with session id 0 (AUDIO_SESSION_ID_UNSET) throws.
+-        if (!_castState.value.isRemote && player.audioSessionId != PlayerConstants.AUDIO_SESSION_ID_UNSET) {
++        if (!_castState.value.isRemote && playingAudioSessionId != PlayerConstants.AUDIO_SESSION_ID_UNSET) {
+             try {
+-                loudnessEnhancer?.release()
++                secondLoudnessEnhancer?.release()
+             } catch (_: Exception) {
+             }
++            secondLoudnessEnhancer = loudnessEnhancer
++            loudnessEnhancer = null
+             try {
+-                loudnessEnhancer = LoudnessEnhancer(player.audioSessionId)
++                loudnessEnhancer = LoudnessEnhancer(playingAudioSessionId)
+             } catch (e: Exception) {
+                 Logger.e(TAG, "mayBeNormalizeVolume: ${e.message}")
+                 e.printStackTrace()
+@@ -2564,17 +2579,6 @@ internal class MediaServiceHandlerImpl(
+                                     Logger.e(TAG, "mayBeNormalizeVolume: ${e.message}")
+                                     e.printStackTrace()
+                                 }
+-                                try {
+-                                    secondLoudnessEnhancer?.setTargetGain(0f.toMb() - loudnessMb)
+-                                    secondLoudnessEnhancer?.enabled = true
+-                                    Logger.w(
+-                                        TAG,
+-                                        "mayBeNormalizeVolume: ${secondLoudnessEnhancer?.targetGain}",
+-                                    )
+-                                } catch (e: Exception) {
+-                                    Logger.e(TAG, "mayBeNormalizeVolume: ${e.message}")
+-                                    e.printStackTrace()
+-                                }
+                             }
+                         }
+                 }
+@@ -2899,7 +2903,6 @@ internal class MediaServiceHandlerImpl(
+             mayBeTrackingListeningLocal(lastPlayed, currentState.progress)
+         }
+         Logger.w(TAG, "Smooth Switching Transition Current Position: ${player.currentPosition}")
+-        mayBeNormalizeVolume()
+         Logger.w(TAG, "REASON onMediaItemTransition: $reason")
+         Logger.d(TAG, "Media Item Transition Media Item: ${mediaItem?.metadata?.title}")
+         if (mediaItem?.mediaId != _nowPlaying.value?.mediaId) {
 diff --git a/data/src/commonMain/kotlin/com/maxrave/data/mapping/Mapping.kt b/data/src/commonMain/kotlin/com/maxrave/data/mapping/Mapping.kt
 index 1051212..03b3d17 100644
 --- a/data/src/commonMain/kotlin/com/maxrave/data/mapping/Mapping.kt
@@ -97,261 +274,6 @@ index 1051212..03b3d17 100644
          isAvailable = false,
          isExplicit = false,
          likeStatus = null,
-diff --git a/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt b/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
-index 6345e9c..67b27f7 100644
---- a/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
-+++ b/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
-@@ -366,7 +366,7 @@ internal class StreamRepositoryImpl(
-                                     ?.audioConfig
-                                     ?.loudnessDb
-                                     ?.toFloat(),
--                            lengthSeconds = response.videoDetails?.lengthSeconds?.toInt(),
-+                            lengthSeconds = durationSecond,
-                             playbackTrackingVideostatsPlaybackUrl =
-                                 response.playbackTracking?.videostatsPlaybackUrl?.baseUrl?.replace(
-                                     "https://s.youtube.com",
-diff --git a/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt b/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
-index 416590c..d0d7eca 100644
---- a/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
-+++ b/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
-@@ -730,7 +730,7 @@ class SharedMediaPlayerHandler(
-                                 Regex("=w\\d+-h\\d+").replace(
-                                     track?.thumbnails?.lastOrNull()?.url
-                                         ?: songEntity.thumbnails
--                                        ?: "http://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
-+                                        ?: "https://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
-                                     "=w544-h544",
-                                 )
-                             if (songEntity.thumbnails != thumbUrl) {
-@@ -760,7 +760,7 @@ class SharedMediaPlayerHandler(
-                             val thumbUrl =
-                                 Regex("=w\\d+-h\\d+").replace(
-                                     track?.thumbnails?.lastOrNull()?.url
--                                        ?: "http://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
-+                                        ?: "https://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
-                                     "=w544-h544",
-                                 )
-                             val newSong =
-@@ -1517,15 +1517,11 @@ class SharedMediaPlayerHandler(
-                         }
-                     Logger.w("Check loadMore", longId.toString())
-                     if (continuation.startsWith("SHUFFLE")) {
--                        val regex = Regex("(?<=SHUFFLE)\\d+(?=_)")
--                        var offset = regex.find(continuation)?.value?.toInt() ?: return@launch
--                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
--                        val rowIds = fromStringToListInt(posString) ?: return@launch
--                        val theLastLoad = 50 * (offset + 1) >= rowIds.size
-+                        val page = shufflePage(continuation, ::fromStringToListInt) ?: return@launch
-                         localPlaylistRepository
-                             .getPlaylistPairSongByRowIds(
-                                 longId,
--                                rowIds.subList(50 * offset, if (theLastLoad) rowIds.size else 50 * (offset + 1)),
-+                                page.ids,
-                             ).singleOrNull()
-                             ?.let { pair ->
-                                 Logger.w("Check loadMore response", pair.size.toString())
-@@ -1533,17 +1529,11 @@ class SharedMediaPlayerHandler(
-                                     if (songs.isNotEmpty()) {
-                                         delay(300)
-                                         loadMoreCatalog(songs.toArrayListTrack())
--                                        offset++
-                                         _queueData.update {
-                                             it.copy(
-                                                 data =
-                                                     it.data.copy(
--                                                        continuation =
--                                                            if (!theLastLoad) {
--                                                                "SHUFFLE${offset}_$posString"
--                                                            } else {
--                                                                null
--                                                            },
-+                                                        continuation = page.next,
-                                                     ),
-                                             )
-                                         }
-@@ -1924,7 +1914,7 @@ class SharedMediaPlayerHandler(
-             val track = listTrack[i]
-             var thumbUrl =
-                 track.thumbnails?.lastOrNull()?.url
--                    ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-+                    ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-             if (thumbUrl.contains("w120")) {
-                 thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
-             }
-@@ -2070,7 +2060,7 @@ class SharedMediaPlayerHandler(
-                 if (track == current) continue
-                 var thumbUrl =
-                     track.thumbnails?.lastOrNull()?.url
--                        ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-+                        ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-                 if (thumbUrl.contains("w120")) {
-                     thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
-                 }
-@@ -2288,7 +2278,7 @@ class SharedMediaPlayerHandler(
-         var inserted: Pair<Int, Track>? = null
-         var thumbUrl =
-             track.thumbnails?.lastOrNull()?.url
--                ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-+                ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
-         val artistName: String = track.artists.toListName().connectArtists()
-         val isSong =
-diff --git a/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt b/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
-index dbd15df..a5fbd60 100644
---- a/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
-+++ b/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
-@@ -788,7 +788,7 @@ class JvmMediaPlayerHandlerImpl(
-                                 Regex("=w\\d+-h\\d+").replace(
-                                     track?.thumbnails?.lastOrNull()?.url
-                                         ?: songEntity.thumbnails
--                                        ?: "http://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
-+                                        ?: "https://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
-                                     "=w544-h544",
-                                 )
-                             if (songEntity.thumbnails != thumbUrl) {
-@@ -818,7 +818,7 @@ class JvmMediaPlayerHandlerImpl(
-                             val thumbUrl =
-                                 Regex("=w\\d+-h\\d+").replace(
-                                     track?.thumbnails?.lastOrNull()?.url
--                                        ?: "http://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
-+                                        ?: "https://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
-                                     "=w544-h544",
-                                 )
-                             val newSong =
-@@ -1584,15 +1584,11 @@ class JvmMediaPlayerHandlerImpl(
-                         }
-                     Logger.w("Check loadMore", longId.toString())
-                     if (continuation.startsWith("SHUFFLE")) {
--                        val regex = Regex("(?<=SHUFFLE)\\d+(?=_)")
--                        var offset = regex.find(continuation)?.value?.toInt() ?: return@launch
--                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
--                        val rowIds = fromStringToListInt(posString) ?: return@launch
--                        val theLastLoad = 50 * (offset + 1) >= rowIds.size
-+                        val page = shufflePage(continuation, ::fromStringToListInt) ?: return@launch
-                         localPlaylistRepository
-                             .getPlaylistPairSongByRowIds(
-                                 longId,
--                                rowIds.subList(50 * offset, if (theLastLoad) rowIds.size else 50 * (offset + 1)),
-+                                page.ids,
-                             ).singleOrNull()
-                             ?.let { pair ->
-                                 Logger.w("Check loadMore response", pair.size.toString())
-@@ -1600,17 +1596,11 @@ class JvmMediaPlayerHandlerImpl(
-                                     if (songs.isNotEmpty()) {
-                                         delay(300)
-                                         loadMoreCatalog(songs.toArrayListTrack())
--                                        offset++
-                                         _queueData.update {
-                                             it.copy(
-                                                 data =
-                                                     it.data.copy(
--                                                        continuation =
--                                                            if (!theLastLoad) {
--                                                                "SHUFFLE${offset}_$posString"
--                                                            } else {
--                                                                null
--                                                            },
-+                                                        continuation = page.next,
-                                                     ),
-                                             )
-                                         }
-@@ -1991,7 +1981,7 @@ class JvmMediaPlayerHandlerImpl(
-             val track = listTrack[i]
-             var thumbUrl =
-                 track.thumbnails?.lastOrNull()?.url
--                    ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-+                    ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-             if (thumbUrl.contains("w120")) {
-                 thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
-             }
-@@ -2137,7 +2127,7 @@ class JvmMediaPlayerHandlerImpl(
-                 if (track == current) continue
-                 var thumbUrl =
-                     track.thumbnails?.lastOrNull()?.url
--                        ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-+                        ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-                 if (thumbUrl.contains("w120")) {
-                     thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
-                 }
-@@ -2355,7 +2345,7 @@ class JvmMediaPlayerHandlerImpl(
-         var inserted: Pair<Int, Track>? = null
-         var thumbUrl =
-             track.thumbnails?.lastOrNull()?.url
--                ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-+                ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
-         val artistName: String = track.artists.toListName().connectArtists()
-         val isSong =
-diff --git a/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt b/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
-index 9f6704d..7fa15cf 100644
---- a/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
-+++ b/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
-@@ -88,7 +88,7 @@ fun SongEntity.toGenericMediaItem(): GenericMediaItem {
- fun Track.toGenericMediaItem(): GenericMediaItem {
-     var thumbUrl =
-         this.thumbnails?.last()?.url
--            ?: "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
-+            ?: "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
-     if (thumbUrl.contains("w120")) {
-         thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
-     }
-diff --git a/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt b/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
-index 37fb9b9..08f5df5 100644
---- a/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
-+++ b/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
-@@ -192,7 +192,7 @@ fun ArrayList<SongsResult>.toListTrack(): ArrayList<Track> {
- }
- 
- fun VideosResult.toTrack(): Track {
--    val thumb = Thumbnail(720, "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg", 1280)
-+    val thumb = Thumbnail(720, "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg", 1280)
-     val thumbList = this.thumbnails ?: mutableListOf(thumb)
-     return Track(
-         album = null,
-diff --git a/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt b/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
-index 6b9c25f..3691e31 100644
---- a/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
-+++ b/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
-@@ -73,7 +73,7 @@ fun SongEntity.toMediaItem(): MediaItem {
- fun Track.toMediaItem(): MediaItem {
-     var thumbUrl =
-         this.thumbnails?.last()?.url
--            ?: "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
-+            ?: "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
-     if (thumbUrl.contains("w120")) {
-         thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
-     }
-diff --git a/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt b/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
-index c70e1ba..37a7309 100644
---- a/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
-+++ b/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
-@@ -704,7 +704,7 @@ class Ytmusic {
-     }
- 
-     suspend fun getSuggestQuery(query: String) =
--        httpClient.get("http://suggestqueries.google.com/complete/search") {
-+        httpClient.get("https://suggestqueries.google.com/complete/search") {
-             contentType(ContentType.Application.Json)
-             parameter("client", "firefox")
-             parameter("ds", "yt")
-@@ -1294,7 +1294,7 @@ class Ytmusic {
-                     try {
-                         head(url) {
-                             header("User-Agent", DOWNLOAD_USER_AGENT)
--                        }.headers[HttpHeaders.ContentLength]?.toLong() ?: 0L
-+                        }.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0 } ?: 0L
-                     } catch (e: Exception) {
-                         0L
-                     }
-@@ -1491,7 +1491,7 @@ class Ytmusic {
-                 val length =
-                     head(url) {
-                         header("User-Agent", DOWNLOAD_USER_AGENT)
--                    }.headers[HttpHeaders.ContentLength]?.toLong() ?: 0
-+                    }.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0 } ?: 0
- 
-                 coroutineScope {
-                     val downloadJob =
 diff --git a/data/src/commonMain/kotlin/com/maxrave/data/mediaservice/ShufflePage.kt b/data/src/commonMain/kotlin/com/maxrave/data/mediaservice/ShufflePage.kt
 new file mode 100644
 index 0000000..cf28b45
@@ -377,6 +299,19 @@ index 0000000..cf28b45
 +    val next = if (end < ids.size) "SHUFFLE${page + 1}_$encoded" else null
 +    return ShufflePage(ids.subList(start.toInt(), end), next)
 +}
+diff --git a/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt b/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
+index 6345e9c..67b27f7 100644
+--- a/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
++++ b/data/src/commonMain/kotlin/com/maxrave/data/repository/StreamRepositoryImpl.kt
+@@ -366,7 +366,7 @@ internal class StreamRepositoryImpl(
+                                     ?.audioConfig
+                                     ?.loudnessDb
+                                     ?.toFloat(),
+-                            lengthSeconds = response.videoDetails?.lengthSeconds?.toInt(),
++                            lengthSeconds = durationSecond,
+                             playbackTrackingVideostatsPlaybackUrl =
+                                 response.playbackTracking?.videostatsPlaybackUrl?.baseUrl?.replace(
+                                     "https://s.youtube.com",
 diff --git a/data/src/commonTest/kotlin/com/maxrave/data/mediaservice/ShufflePageTest.kt b/data/src/commonTest/kotlin/com/maxrave/data/mediaservice/ShufflePageTest.kt
 new file mode 100644
 index 0000000..614b42a
@@ -418,3 +353,694 @@ index 0000000..614b42a
 +        }
 +    }
 +}
+diff --git a/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt b/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
+index 416590c..16a9fac 100644
+--- a/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
++++ b/data/src/iosMain/kotlin/com/maxrave/data/mediaservice/SharedMediaPlayerHandler.kt
+@@ -712,6 +712,8 @@ class SharedMediaPlayerHandler(
+             )
+         }
+         _format.value = null
++        // An answer still on its way is about the previous track.
++        getSkipSegmentsJob?.cancel()
+         _skipSegments.value = null
+         getDataOfNowPlayingTrackStateJob?.cancel()
+         getDataOfNowPlayingTrackStateJob =
+@@ -730,7 +732,7 @@ class SharedMediaPlayerHandler(
+                                 Regex("=w\\d+-h\\d+").replace(
+                                     track?.thumbnails?.lastOrNull()?.url
+                                         ?: songEntity.thumbnails
+-                                        ?: "http://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
++                                        ?: "https://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
+                                     "=w544-h544",
+                                 )
+                             if (songEntity.thumbnails != thumbUrl) {
+@@ -760,7 +762,7 @@ class SharedMediaPlayerHandler(
+                             val thumbUrl =
+                                 Regex("=w\\d+-h\\d+").replace(
+                                     track?.thumbnails?.lastOrNull()?.url
+-                                        ?: "http://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
++                                        ?: "https://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
+                                     "=w544-h544",
+                                 )
+                             val newSong =
+@@ -836,21 +838,23 @@ class SharedMediaPlayerHandler(
+     }
+ 
+     private fun getSkipSegments(videoId: String) {
++        getSkipSegmentsJob?.cancel()
+         _skipSegments.value = null
+-        coroutineScope.launch {
+-            streamRepository.getSkipSegments(videoId).collect { response ->
+-                when (response) {
+-                    is Resource.Success -> {
+-                        _skipSegments.value = response.data
+-                    }
++        getSkipSegmentsJob =
++            coroutineScope.launch {
++                streamRepository.getSkipSegments(videoId).collect { response ->
++                    when (response) {
++                        is Resource.Success -> {
++                            _skipSegments.value = response.data
++                        }
+ 
+-                    is Resource.Error -> {
+-                        Logger.e(TAG, "getSkipSegments: ${response.message}")
+-                        _skipSegments.value = null
++                        is Resource.Error -> {
++                            Logger.e(TAG, "getSkipSegments: ${response.message}")
++                            _skipSegments.value = null
++                        }
+                     }
+                 }
+             }
+-        }
+     }
+ 
+     private fun getFormat(mediaId: String?) {
+@@ -1488,6 +1492,16 @@ class SharedMediaPlayerHandler(
+         }
+     }
+ 
++    /** Ends the load of a shuffled playlist's page; [next] is where the following one starts. */
++    private fun finishPage(next: String?) {
++        _queueData.update {
++            it.copy(
++                queueState = QueueData.StateSource.STATE_INITIALIZED,
++                data = it.data.copy(continuation = next),
++            )
++        }
++    }
++
+     override fun loadMore() {
+         if (queueData.value.queueState == QueueData.StateSource.STATE_INITIALIZING) return
+         // Separate local and remote data
+@@ -1517,39 +1531,25 @@ class SharedMediaPlayerHandler(
+                         }
+                     Logger.w("Check loadMore", longId.toString())
+                     if (continuation.startsWith("SHUFFLE")) {
+-                        val regex = Regex("(?<=SHUFFLE)\\d+(?=_)")
+-                        var offset = regex.find(continuation)?.value?.toInt() ?: return@launch
+-                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
+-                        val rowIds = fromStringToListInt(posString) ?: return@launch
+-                        val theLastLoad = 50 * (offset + 1) >= rowIds.size
+-                        localPlaylistRepository
+-                            .getPlaylistPairSongByRowIds(
+-                                longId,
+-                                rowIds.subList(50 * offset, if (theLastLoad) rowIds.size else 50 * (offset + 1)),
+-                            ).singleOrNull()
+-                            ?.let { pair ->
+-                                Logger.w("Check loadMore response", pair.size.toString())
+-                                songRepository.getSongsByListVideoId(pair.map { it.songId }).lastOrNull()?.let { songs ->
+-                                    if (songs.isNotEmpty()) {
+-                                        delay(300)
+-                                        loadMoreCatalog(songs.toArrayListTrack())
+-                                        offset++
+-                                        _queueData.update {
+-                                            it.copy(
+-                                                data =
+-                                                    it.data.copy(
+-                                                        continuation =
+-                                                            if (!theLastLoad) {
+-                                                                "SHUFFLE${offset}_$posString"
+-                                                            } else {
+-                                                                null
+-                                                            },
+-                                                    ),
+-                                            )
+-                                        }
+-                                    }
+-                                }
+-                            }
++                        val page = shufflePage(continuation, ::fromStringToListInt)
++                        if (page == null) {
++                            finishPage(next = null)
++                            return@launch
++                        }
++                        val pairs =
++                            localPlaylistRepository
++                                .getPlaylistPairSongByRowIds(longId, page.ids)
++                                .singleOrNull()
++                                .orEmpty()
++                        Logger.w("Check loadMore response", pairs.size.toString())
++                        val songs = songRepository.getSongsByListVideoId(pairs.map { it.songId }).lastOrNull().orEmpty()
++                        if (songs.isNotEmpty()) {
++                            delay(300)
++                            loadMoreCatalog(songs.toArrayListTrack())
++                        }
++                        // Also with nothing to add (the page's songs were removed from the playlist
++                        // meanwhile): left loading, the queue would never ask for another page.
++                        finishPage(next = page.next)
+                     } else if (
+                         continuation.startsWith(ASC) ||
+                         continuation.startsWith(DESC) ||
+@@ -1924,7 +1924,7 @@ class SharedMediaPlayerHandler(
+             val track = listTrack[i]
+             var thumbUrl =
+                 track.thumbnails?.lastOrNull()?.url
+-                    ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                    ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+             if (thumbUrl.contains("w120")) {
+                 thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+             }
+@@ -2061,16 +2061,18 @@ class SharedMediaPlayerHandler(
+             )
+         }
+         val current = if (index != null) tempQueue.getOrNull(index) else null
+-        chunkedList.forEach { list ->
++        chunkedList.forEachIndexed { chunk, list ->
+             val catalogMetadata: ArrayList<Track> = arrayListOf()
+             Logger.w("SimpleMediaServiceHandler", "Catalog size: ${tempQueue.size}")
+             Logger.w("SimpleMediaServiceHandler", "Skip index: $index")
+             for (i in list.indices) {
+                 val track = list[i]
+-                if (track == current) continue
++                // By position: the same song can stand in a playlist twice, and only this entry is
++                // the one already in the player.
++                if (chunk * 100 + i == index) continue
+                 var thumbUrl =
+                     track.thumbnails?.lastOrNull()?.url
+-                        ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                        ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+                 if (thumbUrl.contains("w120")) {
+                     thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+                 }
+@@ -2288,7 +2290,7 @@ class SharedMediaPlayerHandler(
+         var inserted: Pair<Int, Track>? = null
+         var thumbUrl =
+             track.thumbnails?.lastOrNull()?.url
+-                ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+         val artistName: String = track.artists.toListName().connectArtists()
+         val isSong =
+diff --git a/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt b/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
+index dbd15df..59cac9f 100644
+--- a/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
++++ b/data/src/jvmMain/kotlin/com/maxrave/data/mediaservice/JvmMediaPlayerHandlerImpl.kt
+@@ -770,6 +770,8 @@ class JvmMediaPlayerHandlerImpl(
+             )
+         }
+         _format.value = null
++        // An answer still on its way is about the previous track.
++        getSkipSegmentsJob?.cancel()
+         _skipSegments.value = null
+         getDataOfNowPlayingTrackStateJob?.cancel()
+         getDataOfNowPlayingTrackStateJob =
+@@ -788,7 +790,7 @@ class JvmMediaPlayerHandlerImpl(
+                                 Regex("=w\\d+-h\\d+").replace(
+                                     track?.thumbnails?.lastOrNull()?.url
+                                         ?: songEntity.thumbnails
+-                                        ?: "http://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
++                                        ?: "https://i.ytimg.com/vi/${songEntity.videoId}/maxresdefault.jpg",
+                                     "=w544-h544",
+                                 )
+                             if (songEntity.thumbnails != thumbUrl) {
+@@ -818,7 +820,7 @@ class JvmMediaPlayerHandlerImpl(
+                             val thumbUrl =
+                                 Regex("=w\\d+-h\\d+").replace(
+                                     track?.thumbnails?.lastOrNull()?.url
+-                                        ?: "http://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
++                                        ?: "https://i.ytimg.com/vi/${track?.videoId}/maxresdefault.jpg",
+                                     "=w544-h544",
+                                 )
+                             val newSong =
+@@ -899,21 +901,23 @@ class JvmMediaPlayerHandlerImpl(
+     }
+ 
+     private fun getSkipSegments(videoId: String) {
++        getSkipSegmentsJob?.cancel()
+         _skipSegments.value = null
+-        coroutineScope.launch {
+-            streamRepository.getSkipSegments(videoId).collect { response ->
+-                when (response) {
+-                    is Resource.Success -> {
+-                        _skipSegments.value = response.data
+-                    }
++        getSkipSegmentsJob =
++            coroutineScope.launch {
++                streamRepository.getSkipSegments(videoId).collect { response ->
++                    when (response) {
++                        is Resource.Success -> {
++                            _skipSegments.value = response.data
++                        }
+ 
+-                    is Resource.Error -> {
+-                        Logger.e(TAG, "getSkipSegments: ${response.message}")
+-                        _skipSegments.value = null
++                        is Resource.Error -> {
++                            Logger.e(TAG, "getSkipSegments: ${response.message}")
++                            _skipSegments.value = null
++                        }
+                     }
+                 }
+             }
+-        }
+     }
+ 
+     private fun getFormat(mediaId: String?) {
+@@ -1555,6 +1559,16 @@ class JvmMediaPlayerHandlerImpl(
+         }
+     }
+ 
++    /** Ends the load of a shuffled playlist's page; [next] is where the following one starts. */
++    private fun finishPage(next: String?) {
++        _queueData.update {
++            it.copy(
++                queueState = QueueData.StateSource.STATE_INITIALIZED,
++                data = it.data.copy(continuation = next),
++            )
++        }
++    }
++
+     override fun loadMore() {
+         if (queueData.value.queueState == QueueData.StateSource.STATE_INITIALIZING) return
+         // Separate local and remote data
+@@ -1584,39 +1598,25 @@ class JvmMediaPlayerHandlerImpl(
+                         }
+                     Logger.w("Check loadMore", longId.toString())
+                     if (continuation.startsWith("SHUFFLE")) {
+-                        val regex = Regex("(?<=SHUFFLE)\\d+(?=_)")
+-                        var offset = regex.find(continuation)?.value?.toInt() ?: return@launch
+-                        val posString = continuation.removePrefix("SHUFFLE${offset}_")
+-                        val rowIds = fromStringToListInt(posString) ?: return@launch
+-                        val theLastLoad = 50 * (offset + 1) >= rowIds.size
+-                        localPlaylistRepository
+-                            .getPlaylistPairSongByRowIds(
+-                                longId,
+-                                rowIds.subList(50 * offset, if (theLastLoad) rowIds.size else 50 * (offset + 1)),
+-                            ).singleOrNull()
+-                            ?.let { pair ->
+-                                Logger.w("Check loadMore response", pair.size.toString())
+-                                songRepository.getSongsByListVideoId(pair.map { it.songId }).lastOrNull()?.let { songs ->
+-                                    if (songs.isNotEmpty()) {
+-                                        delay(300)
+-                                        loadMoreCatalog(songs.toArrayListTrack())
+-                                        offset++
+-                                        _queueData.update {
+-                                            it.copy(
+-                                                data =
+-                                                    it.data.copy(
+-                                                        continuation =
+-                                                            if (!theLastLoad) {
+-                                                                "SHUFFLE${offset}_$posString"
+-                                                            } else {
+-                                                                null
+-                                                            },
+-                                                    ),
+-                                            )
+-                                        }
+-                                    }
+-                                }
+-                            }
++                        val page = shufflePage(continuation, ::fromStringToListInt)
++                        if (page == null) {
++                            finishPage(next = null)
++                            return@launch
++                        }
++                        val pairs =
++                            localPlaylistRepository
++                                .getPlaylistPairSongByRowIds(longId, page.ids)
++                                .singleOrNull()
++                                .orEmpty()
++                        Logger.w("Check loadMore response", pairs.size.toString())
++                        val songs = songRepository.getSongsByListVideoId(pairs.map { it.songId }).lastOrNull().orEmpty()
++                        if (songs.isNotEmpty()) {
++                            delay(300)
++                            loadMoreCatalog(songs.toArrayListTrack())
++                        }
++                        // Also with nothing to add (the page's songs were removed from the playlist
++                        // meanwhile): left loading, the queue would never ask for another page.
++                        finishPage(next = page.next)
+                     } else if (
+                         continuation.startsWith(ASC) ||
+                         continuation.startsWith(DESC) ||
+@@ -1991,7 +1991,7 @@ class JvmMediaPlayerHandlerImpl(
+             val track = listTrack[i]
+             var thumbUrl =
+                 track.thumbnails?.lastOrNull()?.url
+-                    ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                    ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+             if (thumbUrl.contains("w120")) {
+                 thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+             }
+@@ -2128,16 +2128,18 @@ class JvmMediaPlayerHandlerImpl(
+             )
+         }
+         val current = if (index != null) tempQueue.getOrNull(index) else null
+-        chunkedList.forEach { list ->
++        chunkedList.forEachIndexed { chunk, list ->
+             val catalogMetadata: ArrayList<Track> = arrayListOf()
+             Logger.w("SimpleMediaServiceHandler", "Catalog size: ${tempQueue.size}")
+             Logger.w("SimpleMediaServiceHandler", "Skip index: $index")
+             for (i in list.indices) {
+                 val track = list[i]
+-                if (track == current) continue
++                // By position: the same song can stand in a playlist twice, and only this entry is
++                // the one already in the player.
++                if (chunk * 100 + i == index) continue
+                 var thumbUrl =
+                     track.thumbnails?.lastOrNull()?.url
+-                        ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                        ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+                 if (thumbUrl.contains("w120")) {
+                     thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+                 }
+@@ -2355,7 +2357,7 @@ class JvmMediaPlayerHandlerImpl(
+         var inserted: Pair<Int, Track>? = null
+         var thumbUrl =
+             track.thumbnails?.lastOrNull()?.url
+-                ?: "http://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
++                ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
+         thumbUrl = Regex("=w\\d+-h\\d+").replace(thumbUrl, "=w544-h544")
+         val artistName: String = track.artists.toListName().connectArtists()
+         val isSong =
+diff --git a/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt b/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
+index 9f6704d..7fa15cf 100644
+--- a/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
++++ b/domain/src/commonMain/kotlin/com/maxrave/domain/extension/AllExt.kt
+@@ -88,7 +88,7 @@ fun SongEntity.toGenericMediaItem(): GenericMediaItem {
+ fun Track.toGenericMediaItem(): GenericMediaItem {
+     var thumbUrl =
+         this.thumbnails?.last()?.url
+-            ?: "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
++            ?: "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
+     if (thumbUrl.contains("w120")) {
+         thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+     }
+diff --git a/domain/src/commonMain/kotlin/com/maxrave/domain/mediaservice/player/MediaPlayerListener.kt b/domain/src/commonMain/kotlin/com/maxrave/domain/mediaservice/player/MediaPlayerListener.kt
+index f0f65ce..376ef8b 100644
+--- a/domain/src/commonMain/kotlin/com/maxrave/domain/mediaservice/player/MediaPlayerListener.kt
++++ b/domain/src/commonMain/kotlin/com/maxrave/domain/mediaservice/player/MediaPlayerListener.kt
+@@ -21,6 +21,12 @@ interface MediaPlayerListener {
+         reason: Int,
+     ) {}
+ 
++    /**
++     * The track now heard, or fading in, plays through the audio session [audioSessionId]. Every player
++     * has a session of its own, so effects bound to one have to follow it. Android only.
++     */
++    fun onAudioSessionChanged(audioSessionId: Int) {}
++
+     fun onTimelineChanged(
+         list: List<GenericMediaItem>, reason: String
+     ) {}
+diff --git a/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt b/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
+index 37fb9b9..08f5df5 100644
+--- a/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
++++ b/domain/src/commonMain/kotlin/com/maxrave/domain/utils/ModelToEntity.kt
+@@ -192,7 +192,7 @@ fun ArrayList<SongsResult>.toListTrack(): ArrayList<Track> {
+ }
+ 
+ fun VideosResult.toTrack(): Track {
+-    val thumb = Thumbnail(720, "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg", 1280)
++    val thumb = Thumbnail(720, "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg", 1280)
+     val thumbList = this.thumbnails ?: mutableListOf(thumb)
+     return Track(
+         album = null,
+diff --git a/media/media3/src/main/java/com/maxrave/media3/exoplayer/CrossfadeExoPlayerAdapter.kt b/media/media3/src/main/java/com/maxrave/media3/exoplayer/CrossfadeExoPlayerAdapter.kt
+index 4ba9462..1f0910f 100644
+--- a/media/media3/src/main/java/com/maxrave/media3/exoplayer/CrossfadeExoPlayerAdapter.kt
++++ b/media/media3/src/main/java/com/maxrave/media3/exoplayer/CrossfadeExoPlayerAdapter.kt
+@@ -1899,6 +1899,7 @@ internal class CrossfadeExoPlayerAdapter(
+ 
+                     // 5. Swap ForwardingPlayer delegate (moves MediaSession's listeners from old to new)
+                     forwardingPlayer.swapDelegate(player)
++                    listeners.forEach { it.onAudioSessionChanged(player.audioSessionId) }
+ 
+                     // 5b. Notify MediaSession about the new media item
+                     // The MediaItem was set before the swap (either during precache or above),
+@@ -2468,6 +2469,22 @@ internal class CrossfadeExoPlayerAdapter(
+                     loadAudioMetaIfNeeded(currentVideoId)
+                     loadAudioMetaIfNeeded(nextVideoId)
+                 }
++                // That read suspends, and the user can act meanwhile. Whoever took the incoming player
++                // over (pause, seek, next) or released it (a track picked, casting) has ended this fade.
++                if (secondaryPlayer !== nextPlayer) {
++                    if (currentPlayer === nextPlayer) {
++                        localCurrentMediaItemIndex = nextIndex
++                        unpinCurrent()
++                        listeners.forEach {
++                            it.onAudioSessionChanged(nextPlayer.audioSessionId)
++                            it.onMediaItemTransition(
++                                nextMediaItem,
++                                PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO,
++                            )
++                        }
++                    }
++                    return@launch
++                }
+                 val resolvedConfigDurationMs =
+                     if (plan != null) {
+                         plan.durationMs.toInt()
+@@ -2491,6 +2508,7 @@ internal class CrossfadeExoPlayerAdapter(
+ 
+                 // Notify our custom listeners IMMEDIATELY (UI updates to new track)
+                 listeners.forEach {
++                    it.onAudioSessionChanged(nextPlayer.audioSessionId)
+                     it.onMediaItemTransition(
+                         nextMediaItem,
+                         PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+@@ -2707,17 +2725,22 @@ internal class CrossfadeExoPlayerAdapter(
+                     finalizeCrossfade(nextIndex, nextPlayer)
+                 } catch (e: CancellationException) {
+                     Logger.d(TAG, "Crossfade cancelled")
+-                    // Cleanup DJ filters
+-                    currentPlayerFilter?.enabled = false
+-                    secondaryPlayerFilter?.enabled = false
+-                    // Restore outgoing player's speed/pitch to natural
+-                    currentPlayer?.playbackParameters =
+-                        PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
+-                    // Cleanup player
+-                    nextPlayer.release()
+-                    secondaryPlayer = null
+-                    secondaryPlayerFilter = null
+-                    setCrossfading(false)
++                    // Cancelling only resumes this coroutine later, after the code that cancelled it has
++                    // moved on. By then commitIncomingAsCurrentInternal() may have made nextPlayer the
++                    // current player (pause or seek during a fade), and releasing it here killed playback.
++                    if (secondaryPlayer === nextPlayer) {
++                        // Cleanup DJ filters
++                        currentPlayerFilter?.enabled = false
++                        secondaryPlayerFilter?.enabled = false
++                        // Restore outgoing player's speed/pitch to natural
++                        currentPlayer?.playbackParameters =
++                            PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
++                        // Cleanup player
++                        nextPlayer.release()
++                        secondaryPlayer = null
++                        secondaryPlayerFilter = null
++                        setCrossfading(false)
++                    }
+                 }
+             }
+     }
+diff --git a/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt b/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
+index 6b9c25f..3691e31 100644
+--- a/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
++++ b/media/media3/src/main/java/com/maxrave/media3/extension/Media3Ext.kt
+@@ -73,7 +73,7 @@ fun SongEntity.toMediaItem(): MediaItem {
+ fun Track.toMediaItem(): MediaItem {
+     var thumbUrl =
+         this.thumbnails?.last()?.url
+-            ?: "http://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
++            ?: "https://i.ytimg.com/vi/${this.videoId}/maxresdefault.jpg"
+     if (thumbUrl.contains("w120")) {
+         thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
+     }
+diff --git a/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/YouTube.kt b/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/YouTube.kt
+index 334f607..a22c0da 100644
+--- a/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/YouTube.kt
++++ b/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/YouTube.kt
+@@ -1460,8 +1460,6 @@ class YouTube {
+                     ?: ytInitialData.responseContext.webResponseContextExtensionData
+                         ?.ytConfigData
+                         ?.visitorData
+-            Logger.d(TAG, "Visitor Data $visitorData")
+-            Logger.d(TAG, "New Cookie $cookie")
+             Logger.d(TAG, "Playback Tracking $playbackTracking")
+             return Triple(cookie, visitorData ?: this@YouTube.visitorData ?: "", playbackTracking)
+         } catch (e: Exception) {
+@@ -1565,7 +1563,6 @@ class YouTube {
+             },
+         )
+         listUrlSig.forEach {
+-            Logger.d(TAG, "YouTube NewPipe URL $it")
+         }
+         val randomUrl = listUrlSig.randomOrNull() ?: return null
+         if (listUrlSig.isNotEmpty() && !is403Url(randomUrl)) {
+@@ -2238,7 +2235,6 @@ class YouTube {
+                     .bodyAsText()
+                     .removePrefix(")]}'\n")
+             val accountSwitcherEndpointResponse = ytMusic.normalJson.decodeFromString<AccountSwitcherEndpointResponse>(res)
+-            Logger.d(TAG, "Account List Response: $accountSwitcherEndpointResponse")
+             accountSwitcherEndpointResponse.toListAccountInfo()
+         }
+ 
+diff --git a/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt b/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
+index c70e1ba..02812dc 100644
+--- a/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
++++ b/service/kotlinYtmusicScraper/src/commonMain/kotlin/com/maxrave/kotlinytmusicscraper/Ytmusic.kt
+@@ -30,7 +30,6 @@ import com.maxrave.kotlinytmusicscraper.models.response.DownloadProgress
+ import com.maxrave.kotlinytmusicscraper.models.response.RemoteConfig
+ import com.maxrave.kotlinytmusicscraper.utils.parseCookieString
+ import com.maxrave.kotlinytmusicscraper.utils.sha1
+-import com.maxrave.ktorext.curl.CurlLogger
+ import com.maxrave.ktorext.encoding.brotli
+ import com.maxrave.ktorext.getEngine
+ import com.maxrave.logger.Logger
+@@ -43,9 +42,6 @@ import io.ktor.client.plugins.compression.ContentEncoding
+ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+ import io.ktor.client.plugins.contentnegotiation.exclude
+ import io.ktor.client.plugins.defaultRequest
+-import io.ktor.client.plugins.logging.DEFAULT
+-import io.ktor.client.plugins.logging.LogLevel
+-import io.ktor.client.plugins.logging.Logging
+ import io.ktor.client.call.body
+ import io.ktor.client.request.HttpRequestBuilder
+ import io.ktor.client.request.accept
+@@ -189,9 +185,8 @@ class Ytmusic {
+     private fun createClient() =
+         HttpClient(getEngine()) {
+             expectSuccess = true
+-            install(CurlLogger) {
+-                logger = { Logger.d(TAG, it) }
+-            }
++            // No request logging here: headers and bodies carry the session cookie, and Debug lines
++            // still reach Logcat in release builds.
+             // Every rejected sign-in on this client lands in the app log in one place. Host and path
+             // only: the query and headers carry the cookie and the account.
+             HttpResponseValidator {
+@@ -208,10 +203,6 @@ class Ytmusic {
+                 checkHttpMethod = false
+                 allowHttpsDowngrade = true
+             }
+-            install(Logging) {
+-                logger = io.ktor.client.plugins.logging.Logger.DEFAULT
+-                level = LogLevel.ALL
+-            }
+             install(ContentNegotiation) {
+                 protobuf()
+                 json(
+@@ -274,7 +265,6 @@ class Ytmusic {
+                     val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds / 1000
+                     val sapisidCookie = cookieMap["SAPISID"] ?: cookieMap["__Secure-3PAPISID"]
+                     val sapisidHash = sha1("$currentTime $sapisidCookie https://music.youtube.com")
+-                    Logger.d(TAG, "SAPI SID Hash: SAPISIDHASH ${currentTime}_$sapisidHash")
+                     append("Authorization", "SAPISIDHASH ${currentTime}_$sapisidHash")
+                 }
+             }
+@@ -290,7 +280,6 @@ class Ytmusic {
+             val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds / 1000
+             val sapisidCookie = cookieMap["SAPISID"] ?: cookieMap["__Secure-3PAPISID"]
+             val sapisidHash = sha1("$currentTime $sapisidCookie https://music.youtube.com")
+-            Logger.d(TAG, "SAPI SID Hash: SAPISIDHASH ${currentTime}_$sapisidHash")
+             "SAPISIDHASH ${currentTime}_$sapisidHash"
+         }
+ 
+@@ -704,7 +693,7 @@ class Ytmusic {
+     }
+ 
+     suspend fun getSuggestQuery(query: String) =
+-        httpClient.get("http://suggestqueries.google.com/complete/search") {
++        httpClient.get("https://suggestqueries.google.com/complete/search") {
+             contentType(ContentType.Application.Json)
+             parameter("client", "firefox")
+             parameter("ds", "yt")
+@@ -903,7 +892,7 @@ class Ytmusic {
+         }
+ 
+     suspend fun checkForGithubReleaseUpdate() =
+-        httpClient.get("https://api.github.com/repos/maxrave-dev/SimpMusic/releases/latest") {
++        httpClient.get("https://api.github.com/repos/umutlab/UMTMusic/releases/latest") {
+             contentType(ContentType.Application.Json)
+         }
+ 
+@@ -1294,7 +1283,7 @@ class Ytmusic {
+                     try {
+                         head(url) {
+                             header("User-Agent", DOWNLOAD_USER_AGENT)
+-                        }.headers[HttpHeaders.ContentLength]?.toLong() ?: 0L
++                        }.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0 } ?: 0L
+                     } catch (e: Exception) {
+                         0L
+                     }
+@@ -1491,7 +1480,7 @@ class Ytmusic {
+                 val length =
+                     head(url) {
+                         header("User-Agent", DOWNLOAD_USER_AGENT)
+-                    }.headers[HttpHeaders.ContentLength]?.toLong() ?: 0
++                    }.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0 } ?: 0
+ 
+                 coroutineScope {
+                     val downloadJob =
+diff --git a/service/lyricsService/src/commonMain/kotlin/org/simpmusic/lyrics/SimpMusicLyrics.kt b/service/lyricsService/src/commonMain/kotlin/org/simpmusic/lyrics/SimpMusicLyrics.kt
+index 2df816d..2e86c2f 100644
+--- a/service/lyricsService/src/commonMain/kotlin/org/simpmusic/lyrics/SimpMusicLyrics.kt
++++ b/service/lyricsService/src/commonMain/kotlin/org/simpmusic/lyrics/SimpMusicLyrics.kt
+@@ -1,9 +1,7 @@
+ package org.simpmusic.lyrics
+ 
+-import com.maxrave.ktorext.curl.CurlLogger
+ import com.maxrave.ktorext.encoding.brotli
+ import com.maxrave.ktorext.getEngine
+-import com.maxrave.logger.Logger
+ import io.ktor.client.HttpClient
+ import io.ktor.client.engine.ProxyConfig
+ import io.ktor.client.plugins.HttpSend
+@@ -52,9 +50,6 @@ class SimpMusicLyrics {
+             expectSuccess = false
+             followRedirects = true
+             install(HttpCache)
+-            install(CurlLogger) {
+-                logger = { Logger.d("SimpMusicLyrics", it) }
+-            }
+             install(HttpSend) {
+                 maxSendCount = 100
+             }
+diff --git a/service/spotify/src/commonMain/kotlin/com/maxrave/spotify/SpotifyClient.kt b/service/spotify/src/commonMain/kotlin/com/maxrave/spotify/SpotifyClient.kt
+index c817510..b539ba9 100644
+--- a/service/spotify/src/commonMain/kotlin/com/maxrave/spotify/SpotifyClient.kt
++++ b/service/spotify/src/commonMain/kotlin/com/maxrave/spotify/SpotifyClient.kt
+@@ -1,6 +1,5 @@
+ package com.maxrave.spotify
+ 
+-import com.maxrave.ktorext.curl.CurlLogger
+ import com.maxrave.ktorext.encoding.brotli
+ import com.maxrave.ktorext.getEngine
+ import com.maxrave.spotify.model.body.CanvasBody
+@@ -15,10 +14,6 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+ import io.ktor.client.plugins.cookies.AcceptAllCookiesStorage
+ import io.ktor.client.plugins.cookies.HttpCookies
+ import io.ktor.client.plugins.defaultRequest
+-import io.ktor.client.plugins.logging.DEFAULT
+-import io.ktor.client.plugins.logging.LogLevel
+-import io.ktor.client.plugins.logging.Logger
+-import io.ktor.client.plugins.logging.Logging
+ import io.ktor.client.request.get
+ import io.ktor.client.request.header
+ import io.ktor.client.request.headers
+@@ -60,7 +55,7 @@ class SpotifyClient {
+             followRedirects = true
+             expectSuccess = false
+             // Every rejected Spotify token lands in the app log in one place. Host and path only: the
+-            // headers carry the tokens. Ktor's own Logger is imported here, hence the full name.
++            // headers carry the tokens.
+             HttpResponseValidator {
+                 validateResponse { response ->
+                     if (response.status == HttpStatusCode.Unauthorized || response.status == HttpStatusCode.Forbidden) {
+@@ -70,13 +65,7 @@ class SpotifyClient {
+                 }
+             }
+             install(HttpCache)
+-            install(Logging) {
+-                logger = Logger.DEFAULT
+-                level = LogLevel.ALL
+-            }
+-            install(CurlLogger) {
+-                logger = { Logger.DEFAULT.log(it) }
+-            }
++            // No request logging here: the headers carry sp_dc and the access tokens.
+             install(HttpSend) {
+                 maxSendCount = 100
+             }

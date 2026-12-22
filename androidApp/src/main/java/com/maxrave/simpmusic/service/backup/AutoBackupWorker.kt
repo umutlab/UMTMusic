@@ -153,6 +153,19 @@ class AutoBackupWorker(
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "simpmusic_backup_$timestamp.zip"
 
+        // MediaStore.Downloads does not exist before Android 10.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return try {
+                val folder = legacyBackupFolder() ?: return false
+                backupFile.copyTo(File(folder, fileName), overwrite = true)
+                Logger.i(TAG, "Backup saved to ${folder.path}")
+                true
+            } catch (e: Exception) {
+                Logger.e(TAG, "Error saving the backup: ${e.message}")
+                false
+            }
+        }
+
         return try {
             val contentValues = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
@@ -182,7 +195,18 @@ class AutoBackupWorker(
         }
     }
 
+    /** Android/data/<package>/files/backup, which needs no storage permission; null with no storage mounted. */
+    private fun legacyBackupFolder(): File? = context.getExternalFilesDir("backup")
+
     private fun cleanupOldBackups(maxFiles: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            legacyBackupFolder()
+                ?.listFiles { file -> file.name.startsWith("simpmusic_backup_") && file.name.endsWith(".zip") }
+                ?.sortedByDescending { it.name }
+                ?.drop(maxFiles)
+                ?.forEach { it.delete() }
+            return
+        }
         try {
             val projection = arrayOf(
                 MediaStore.Downloads._ID,

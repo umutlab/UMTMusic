@@ -1052,7 +1052,7 @@
     <string name="library_sync_logins_waiting">Väntar på att %1$s ska godkänna. Bekräfta på datorn.</string>
     <string name="library_sync_logins_declined">%1$s godkände inte inloggningarna.</string>
     <string name="modified_build_title">Inofficiell app</string>
-    <string name="modified_build_message">Du använder en inofficiell kopia av SimpMusic som har ändrats eller paketerats om av någon annan. Den kan inte användas. Hämta den officiella versionen från simpmusic.org.</string>
+    <string name="modified_build_message">Du använder en inofficiell kopia av UMTMusic som har ändrats eller paketerats om av någon annan. Den kan inte användas. Hämta den officiella versionen från github.com/umutlab/UMTMusic.</string>
     <string name="taste_title">Vilken musiksmak har du?</string>
     <string name="taste_invite">Låt AI analysera vad du har lyssnat på de senaste 12 månaderna och ge dig svaret.</string>
     <string name="taste_loading_title">Analyserar din musiksmak…</string>

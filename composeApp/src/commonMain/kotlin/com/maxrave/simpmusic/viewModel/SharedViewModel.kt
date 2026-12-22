@@ -153,10 +153,6 @@ import com.maxrave.simpmusic.utils.SmallerArtwork
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.delay
 
-// DataStore key for the kotlin-footguns star prompt. Cleared on every version bump,
-// so the ask comes back after an update - same policy as OPEN_APP_TIME.
-const val FOOTGUNS_STAR_KEY = "footguns_starred"
-
 /** How long one lyrics source may take. */
 private val LYRICS_SOURCE_TIMEOUT = 12.seconds
 
@@ -552,7 +548,6 @@ class SharedViewModel(
             log("SharedViewModel init")
             if (dataStoreManager.appVersion.first() != VersionManager.getVersionName()) {
                 dataStoreManager.resetOpenAppTime()
-                dataStoreManager.putString(FOOTGUNS_STAR_KEY, "false")
                 dataStoreManager.setAppVersion(
                     VersionManager.getVersionName(),
                 )
@@ -1317,7 +1312,11 @@ class SharedViewModel(
         }
     }
 
-    fun loadSharedMediaItem(videoId: String) {
+    /** Plays [videoId] as a new radio queue, named [queueName] or "Shared". */
+    fun loadSharedMediaItem(
+        videoId: String,
+        queueName: String? = null,
+    ) {
         viewModelScope.launch {
             val localSong = songRepository.getSongById(videoId).firstOrNull()
             if (localSong != null) {
@@ -1327,7 +1326,7 @@ class SharedViewModel(
                         listTracks = arrayListOf(track),
                         firstPlayedTrack = track,
                         playlistId = "RDAMVM$videoId",
-                        playlistName = getString(Res.string.shared),
+                        playlistName = queueName ?: getString(Res.string.shared),
                         playlistType = PlaylistType.RADIO,
                         continuation = null,
                     ),
@@ -1343,7 +1342,7 @@ class SharedViewModel(
                                     listTracks = arrayListOf(track),
                                     firstPlayedTrack = track,
                                     playlistId = "RDAMVM$videoId",
-                                    playlistName = getString(Res.string.shared),
+                                    playlistName = queueName ?: getString(Res.string.shared),
                                     playlistType = PlaylistType.RADIO,
                                     continuation = null,
                                 ),
@@ -1661,44 +1660,28 @@ class SharedViewModel(
         // startup, can never miss a check that is already under way but not yet marked.
         _isCheckingUpdate.value = true
         viewModelScope.launch {
-            val updateChannel = dataStoreManager.updateChannel.first()
             dataStoreManager.putString(
                 "CheckForUpdateAt",
                 com.maxrave.simpmusic.extension.currentTimeMillisNow().toString(),
             )
-            if (updateChannel == DataStoreManager.GITHUB) {
-                updateRepository.checkForGithubReleaseUpdate().collectLatest { response ->
-                    val data = response.data
-                    when (response) {
-                        is Resource.Success if (data != null) -> {
-                            _updateResponse.value = data
-                            showedUpdateDialog = true
-                        }
-
-                        else -> {
-                            log("Check for update error: ${response.message}", LogLevel.WARN)
-                        }
+            // Always this fork's GitHub releases: F-Droid only carries the upstream app, whose versions
+            // must not be offered here, whatever channel an older build or a backup stored.
+            updateRepository.checkForGithubReleaseUpdate().collectLatest { response ->
+                val data = response.data
+                when (response) {
+                    is Resource.Success if (data != null) -> {
+                        _updateResponse.value = data
+                        showedUpdateDialog = true
                     }
-                    _isCheckingUpdate.value = false
-                }
-            } else if (updateChannel == DataStoreManager.FDROID) {
-                updateRepository.checkForFdroidUpdate().collectLatest { response ->
-                    val data = response.data
-                    when (response) {
-                        is Resource.Success if (data != null) -> {
-                            _updateResponse.value = data
-                            showedUpdateDialog = true
-                        }
 
-                        else -> {
-                            log("Check for update error: ${response.message}", LogLevel.WARN)
-                        }
+                    else -> {
+                        log("Check for update error: ${response.message}", LogLevel.WARN)
                     }
-                    _isCheckingUpdate.value = false
                 }
+                _isCheckingUpdate.value = false
             }
         }.invokeOnCompletion {
-            // Also for a channel neither branch handles, and for a check that throws: the launch
+            // Also for a check that throws: the launch
             // banner waits for this flag, so it must never stay raised.
             _isCheckingUpdate.value = false
         }

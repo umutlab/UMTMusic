@@ -62,7 +62,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
@@ -114,6 +113,8 @@ private data class ArtistTile(
     val name: String,
 )
 
+private val observer = WidgetObserver()
+
 /**
  * A 4x4 widget showing total listening time, play count, and the 30-day top songs and artists.
  *
@@ -150,7 +151,7 @@ class ListeningInsightsWidget :
         context: Context,
         id: GlanceId,
     ) {
-        serviceScope.launch {
+        observer.startOnce(serviceScope) {
             sharedViewModel.nowPlayingScreenData.collectLatest { refresh(context) }
         }
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.maxrave.simpmusic.expect.openUrl
 import com.maxrave.simpmusic.ui.theme.seed
 import com.maxrave.simpmusic.ui.theme.typo
+import com.maxrave.simpmusic.utils.ProjectLinks
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import simpmusic.composeapp.generated.resources.*
@@ -43,7 +44,8 @@ fun ReviewDialog(
         confirmButton = {
             TextButton(onClick = {
                 onDoneReview.invoke()
-                uriHandler.openUri("https://github.com/maxrave-dev/SimpMusic")
+                // openUrl rather than the uri handler, which throws where no browser answers.
+                runCatching { openUrl(ProjectLinks.REPOSITORY) }
             }) {
                 Text(
                     stringResource(Res.string.give_a_star),

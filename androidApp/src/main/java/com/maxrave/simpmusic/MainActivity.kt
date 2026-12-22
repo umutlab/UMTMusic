@@ -146,8 +146,13 @@ class MainActivity : AppCompatActivity() {
             startMusicService()
         }
         Logger.d("MainActivity", "onCreate: ")
+        // The activity keeps the intent that opened it, so a rotation, a theme change or a return from
+        // Recents must not run its link again: it would restart the song and replace the queue.
+        val isNewLaunch =
+            savedInstanceState == null &&
+                (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
         val data = (intent?.data ?: intent?.getStringExtra(Intent.EXTRA_TEXT)?.toUri())?.toKmpUriOrNull()
-        if (data != null) {
+        if (data != null && isNewLaunch) {
             viewModel.setIntent(
                 GenericIntent(
                     action = intent.action,

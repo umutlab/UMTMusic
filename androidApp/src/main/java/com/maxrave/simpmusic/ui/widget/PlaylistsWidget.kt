@@ -64,7 +64,6 @@ import com.maxrave.domain.data.entities.PlaylistEntity
 import com.maxrave.domain.data.entities.SongEntity
 import com.maxrave.domain.data.type.RecentlyType
 import com.maxrave.domain.repository.CommonRepository
-import com.maxrave.domain.utils.toTrack
 import com.maxrave.simpmusic.MainActivity
 import com.maxrave.simpmusic.R
 import com.maxrave.simpmusic.extension.getColorFromPalette
@@ -95,6 +94,8 @@ private val PLAYLIST_TILE_SIZE = 64.dp
 private const val PLAYER_DECODE_PX = 512
 private const val TILE_DECODE_PX = 256
 
+private val observer = WidgetObserver()
+
 /**
  * A 4x2 widget: a now-playing row above a strip of recently added covers.
  *
@@ -124,17 +125,9 @@ class PlaylistsWidget :
         context: Context,
         id: GlanceId,
     ) {
-        serviceScope.launch {
-            val controllerJob =
-                launch {
-                    sharedViewModel.controllerState.collectLatest { updateWidget(context) }
-                }
-            val nowPlayingJob =
-                launch {
-                    sharedViewModel.nowPlayingScreenData.collectLatest { updateWidget(context) }
-                }
-            controllerJob.join()
-            nowPlayingJob.join()
+        observer.startOnce(serviceScope) {
+            launch { sharedViewModel.controllerState.collectLatest { updateWidget(context) } }
+            launch { sharedViewModel.nowPlayingScreenData.collectLatest { updateWidget(context) } }
         }
 
         provideContent {
@@ -330,10 +323,9 @@ class PlaylistsWidget :
                             tiles.forEachIndexed { index, tile ->
                                 if (index > 0) Spacer(GlanceModifier.defaultWeight())
                                 PlaylistCover(context, tile, tileSide) { song ->
-                                    sharedViewModel.loadMediaItemFromTrack(
-                                        song.toTrack(),
-                                        Config.SONG_CLICK,
-                                    )
+                                    // Sets the queue as well: loading the track alone left the old
+                                    // queue on screen while the player held another one.
+                                    sharedViewModel.loadSharedMediaItem(song.videoId, song.title)
                                 }
                             }
                         }

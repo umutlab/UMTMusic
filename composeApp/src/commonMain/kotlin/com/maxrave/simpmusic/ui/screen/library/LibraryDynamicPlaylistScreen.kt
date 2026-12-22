@@ -1013,6 +1013,10 @@ sealed class LibraryDynamicPlaylistType {
         private const val TOP_ALBUMS = "top_albums"
 
         fun toType(input: String): LibraryDynamicPlaylistType =
+            toTypeOrNull(input) ?: throw IllegalArgumentException("Unknown type: $input")
+
+        /** Null for anything that names no list: a deep link can carry any text at all. */
+        fun toTypeOrNull(input: String): LibraryDynamicPlaylistType? =
             when (input) {
                 "favorite" -> Favorite
                 "followed" -> Followed
@@ -1027,7 +1031,6 @@ sealed class LibraryDynamicPlaylistType {
                     parseTopList(input)
                         ?: parseMonthlyRecap(input)
                         ?: parseArtistLiked(input)
-                        ?: throw IllegalArgumentException("Unknown type: $input")
             }
 
         /**

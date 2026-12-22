@@ -24,6 +24,7 @@ import com.maxrave.simpmusic.extension.bytesToMB
 import com.maxrave.simpmusic.extension.getSizeOfFile
 import com.maxrave.simpmusic.extension.zipInputStream
 import com.maxrave.simpmusic.extension.zipOutputStream
+import com.maxrave.simpmusic.utils.isSafeBackupEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -105,6 +106,7 @@ actual suspend fun restoreNative(
     getData: () -> Unit,
 ) {
     val application: Context = getKoin().get()
+    withContext(Dispatchers.IO) { requireReadableBackup(application, uri) }
     application.applicationContext.contentResolver.openInputStream(uri.toAndroidUri())?.use {
         it.zipInputStream().use { inputStream ->
             var entry =
@@ -184,6 +186,32 @@ actual suspend fun restoreNative(
         ctx.startActivity(mainIntent)
         Runtime.getRuntime().exit(0)
     }
+}
+
+/**
+ * Reads the whole archive once before anything is replaced: restoring closes and overwrites the live
+ * database, so a cut-off or foreign file has to be refused while the user's data is still in place.
+ */
+private fun requireReadableBackup(
+    application: Context,
+    uri: Uri,
+) {
+    val input = application.contentResolver.openInputStream(uri.toAndroidUri()) ?: error("Cannot open the backup")
+    var hasAppData = false
+    input.use {
+        it.zipInputStream().use { zip ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var entry = zip.nextEntry
+            while (entry != null) {
+                require(isSafeBackupEntry(entry.name)) { "Unsafe entry in the backup" }
+                if (entry.name == DB_NAME || entry.name == "$SETTINGS_FILENAME.preferences_pb") hasAppData = true
+                // Reading to the end is what checks the entry's length and CRC.
+                while (zip.read(buffer) != -1) Unit
+                entry = zip.nextEntry
+            }
+        }
+    }
+    require(hasAppData) { "Not a backup of this app" }
 }
 
 private fun backupFolder(

@@ -64,6 +64,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
 
+private val observer = WidgetObserver()
+
 /**
  * A compact 2x2 widget: the artwork fills the tile with previous / play / next on a translucent
  * bar over its lower edge.
@@ -91,17 +93,9 @@ class TurntableWidget :
         context: Context,
         id: GlanceId,
     ) {
-        serviceScope.launch {
-            val controllerJob =
-                launch {
-                    sharedViewModel.controllerState.collectLatest { updateWidget(context) }
-                }
-            val nowPlayingJob =
-                launch {
-                    sharedViewModel.nowPlayingScreenData.collectLatest { updateWidget(context) }
-                }
-            controllerJob.join()
-            nowPlayingJob.join()
+        observer.startOnce(serviceScope) {
+            launch { sharedViewModel.controllerState.collectLatest { updateWidget(context) } }
+            launch { sharedViewModel.nowPlayingScreenData.collectLatest { updateWidget(context) } }
         }
 
         provideContent {
