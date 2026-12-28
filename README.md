@@ -2,11 +2,21 @@
 
 <img src="androidApp/src/main/res/drawable-nodpi/umt_music.png" width="180" alt="UMTMusic">
 
-UMTMusic, [SimpMusic](https://github.com/maxrave-dev/SimpMusic) 2.9.0 tabanlı bağımsız bir Android forkudur. Orijinal proje ve katkıda bulunanlar için [kaynak belgeye](README.upstream.md) bakın. GPL-3.0 lisansı korunmuştur.
+UMTMusic, [SimpMusic](https://github.com/maxrave-dev/SimpMusic) 2.9.0 tabanlı bağımsız bir Android ve iOS forkudur. Orijinal proje ve katkıda bulunanlar için [kaynak belgeye](README.upstream.md) bakın. GPL-3.0 lisansı korunmuştur.
 
-[Android sürümleri](https://github.com/umutlab/UMTMusic/releases) · Paket kimliği `com.umutlab.umtmusic`
+[Sürümler](https://github.com/umutlab/UMTMusic/releases) · Paket kimliği `com.umutlab.umtmusic`
 
-## Derleme
+## iOS
+
+iOS 16 veya üstü gerekir. iOS sürümü Android ile aynı Kotlin ve Compose kodunu kullanır. Ses AVFoundation ile çalınır.
+
+[UMTMusic iOS iş akışı](https://github.com/umutlab/UMTMusic/actions/workflows/ios.yml) imzasız bir IPA üretir. Başarılı bir çalışmanın sayfasından `UMTMusic-ios-unsigned` dosyasını indirip arşivden çıkarın (GitHub oturumu gerekir). IPA'yı Sideloadly veya AltStore gibi bir araçla kendi Apple hesabınızla imzalayarak yükleyin. Ücretsiz Apple hesabıyla yapılan imza 7 gün geçerlidir, sonra yeniden imzalamak gerekir.
+
+Yedek dosyaları oturum bilgilerinizi içerir. Kimseyle paylaşmayın.
+
+Mac üzerinde derleme ve teknik ayrıntılar için [iOS belgesine](docs/ios-port.md) bakın.
+
+## Android derlemesi
 
 JDK 21 ve Android SDK ile alt modülleri içeren bir klonda çalıştırın.
 

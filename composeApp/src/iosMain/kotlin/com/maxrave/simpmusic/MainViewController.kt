@@ -81,7 +81,7 @@ internal fun initializeIosApp() {
             options.release = "com.maxrave.simpmusic@${BuildKonfig.versionName}"
             // As on Android and Desktop, so a Debug run's crashes and metrics stay out of production numbers.
             options.environment = if (isDebugBinary()) "development" else "production"
-            options.sendDefaultPii = true
+            options.sendDefaultPii = false
             // sentry-cocoa reports every 5xx NSURLSession response as an error; Android reports none.
             options.enableCaptureFailedRequests = false
         }

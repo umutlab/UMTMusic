@@ -1,5 +1,10 @@
 # iOS port
 
+> UMTMusic: run `bash scripts/umt-prepare.sh` once after cloning, before any build below. The bundle
+> identifier is `com.umutlab.umtmusic`; set your own signing team in Xcode for device builds.
+> `.github/workflows/ios.yml` builds the unsigned IPA and runs the simulator checks on every push.
+> The dated verification sections below are the upstream project's, not this fork's.
+
 The `ios-support` branches in this repository and `core` contain the Apple Silicon
 simulator port. Android and Desktop retain their existing playback engines. iOS
 uses AVFoundation with the shared queue and playback handler.
@@ -17,7 +22,7 @@ xcodebuild -project iosApp/SimpMusic.xcodeproj -scheme SimpMusic \
   -derivedDataPath /tmp/SimpMusicIosBuild \
   SKIP_KOTLIN_BUILD=YES CODE_SIGNING_ALLOWED=NO build
 xcrun simctl install booted /tmp/SimpMusicIosBuild/Build/Products/Debug-iphonesimulator/SimpMusic.app
-xcrun simctl launch booted com.maxrave.simpmusic
+xcrun simctl launch booted com.umutlab.umtmusic
 ```
 
 Alternatively open `iosApp/SimpMusic.xcodeproj` and run the shared `SimpMusic`
@@ -113,7 +118,7 @@ python3 scripts/verify-ios-playback.py --device SIMULATOR_UDID
 It generates a quiet local WAV in the app's sandbox, drives the actual AVPlayer,
 prints a PASS/FAIL report, and leaves normal launches unaffected. `--url` accepts
 an optional remote audio URL. The report lives at
-`Documents/SimpMusic/ios-playback-smoke.txt` inside that simulator app container.
+`Library/Application Support/SimpMusic/ios-playback-smoke.txt` inside that simulator app container.
 The backup/restore round trip, Photos permission flow, video-mode visuals, and
 physical-device audio interruptions have not received end-to-end validation.
 

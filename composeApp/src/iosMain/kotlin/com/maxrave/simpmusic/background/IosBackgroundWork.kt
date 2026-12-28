@@ -429,7 +429,8 @@ object IosBackgroundWork {
             if (url != null) {
                 if (url.startsWith("simpmusic://")) {
                     handleIosUrl(url)
-                } else {
+                } else if (url.startsWith("https://")) {
+                    // The link comes from a web feed: never let it open another app's scheme.
                     NSURL.URLWithString(url)?.let { platform.UIKit.UIApplication.sharedApplication.openURL(it, emptyMap<Any?, Any?>(), null) }
                 }
             }
