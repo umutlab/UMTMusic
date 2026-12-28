@@ -21,6 +21,7 @@ import com.maxrave.domain.repository.CommonRepository
 import com.maxrave.domain.repository.LibrarySyncRepository
 import com.maxrave.logger.Logger
 import com.maxrave.simpmusic.handleIosUrl
+import com.maxrave.simpmusic.initializeIosApp
 import com.maxrave.simpmusic.expect.isOnUnmeteredNetwork
 import com.maxrave.simpmusic.extension.isNewRelease
 import com.maxrave.simpmusic.utils.ComposeResUtils
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.mp.KoinPlatform
 import org.koin.mp.KoinPlatform.getKoin
 import platform.BackgroundTasks.BGAppRefreshTask
 import platform.BackgroundTasks.BGAppRefreshTaskRequest
@@ -79,7 +81,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  */
 object IosBackgroundWork {
     private const val TAG = "IosBackgroundWork"
-    private const val REFRESH_TASK = "com.maxrave.simpmusic.refresh"
+    private const val REFRESH_TASK = "com.umutlab.umtmusic.refresh"
     private const val RELEASES_KEY = "simpmusic.lastReleaseCheck"
     private const val BLOG_KEY = "simpmusic.lastBlogCheck"
     private const val RELEASES_EVERY_MS = 12L * 60 * 60 * 1000
@@ -101,6 +103,8 @@ object IosBackgroundWork {
             scheduleRefresh()
             val job =
                 scope.launch {
+                    // iOS can launch the app for this task alone, with no screen to initialize it.
+                    initializeIosApp()
                     syncLibrary()
                     runDue()
                     // Waited for, or iOS may suspend the app as soon as the task reports done. The
@@ -156,7 +160,8 @@ object IosBackgroundWork {
                 .onSuccess { defaults.setDouble(now.toDouble(), RELEASES_KEY) }
                 .onFailure { Logger.e(TAG, "Release check failed: ${it.message}") }
         }
-        val dataStore = getKoin().get<DataStoreManager>()
+        // Null only while restartIosApp rebuilds the app.
+        val dataStore = KoinPlatform.getKoinOrNull()?.get<DataStoreManager>() ?: return
         if (dataStore.blogNotificationEnabled.first() == DataStoreManager.TRUE &&
             now - defaults.doubleForKey(BLOG_KEY).toLong() >= BLOG_EVERY_MS
         ) {

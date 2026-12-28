@@ -1,0 +1,138 @@
+name: UMTMusic iOS
+
+# Two independent jobs on GitHub's free Apple Silicon image: the unsigned IPA users sign themselves
+# (AltStore, Sideloadly...), and the unit tests plus a real AVPlayer run in a simulator.
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev, 'feat/ios*']
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  # The 7 GB runner: with the release cache the framework links at about 2.4 GB of heap.
+  GRADLE_LIMITS: --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC"
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: 21
+          cache: gradle
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-ipa-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: konan-ipa-${{ runner.arch }}-
+      - name: Prepare fork
+        run: |
+          touch local.properties
+          bash scripts/umt-prepare.sh
+      - name: Build Kotlin framework
+        run: eval python3 scripts/build-ios-framework.py :iosFramework:linkReleaseFrameworkIosArm64 "$GRADLE_LIMITS"
+      - name: Archive app
+        run: >-
+          xcodebuild archive
+          -project iosApp/SimpMusic.xcodeproj -scheme SimpMusic -configuration Release
+          -destination 'generic/platform=iOS' -archivePath build/ios/UMTMusic.xcarchive
+          CODE_SIGNING_ALLOWED=NO SKIP_KOTLIN_BUILD=YES
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          app=build/ios/UMTMusic.xcarchive/Products/Applications/SimpMusic.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.umutlab.umtmusic
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")
+          test -d "$app/compose-resources/composeResources"
+          mkdir -p build/ios/Payload dist
+          cp -R "$app" build/ios/Payload/
+          signed=build/ios/Payload/SimpMusic.app
+          # Ad-hoc signature with empty entitlements: no certificate, but signing tools that merge a
+          # profile's entitlements expect the binary to carry some already.
+          plutil -create xml1 build/ios/empty.entitlements
+          for fw in "$signed"/Frameworks/*.framework; do
+            [ -d "$fw" ] || continue
+            codesign --force --sign - "$fw"
+          done
+          codesign --force --sign - --entitlements build/ios/empty.entitlements "$signed"
+          codesign --verify --deep --strict "$signed"
+          name="UMTMusic-$version-ios-unsigned.ipa"
+          (cd build/ios && zip -qry "../../dist/$name" Payload)
+          unzip -tq "dist/$name"
+          (cd dist && shasum -a 256 "$name" | tee "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UMTMusic-ios-unsigned
+          path: dist/*
+          if-no-files-found: error
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: 21
+          cache: gradle
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-sim-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: konan-sim-${{ runner.arch }}-
+      - name: Prepare fork
+        run: |
+          touch local.properties
+          bash scripts/umt-prepare.sh
+      - name: Unit tests and debug framework
+        run: >-
+          eval python3 scripts/build-ios-framework.py
+          :ktorExt:iosSimulatorArm64Test :spotify:iosSimulatorArm64Test :kotlinYtmusicScraper:iosSimulatorArm64Test
+          :iosFramework:linkDebugFrameworkIosSimulatorArm64 --continue "$GRADLE_LIMITS"
+      - name: Build and launch app
+        run: |
+          set -euo pipefail
+          xcodebuild build -quiet \
+            -project iosApp/SimpMusic.xcodeproj -scheme SimpMusic -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO SKIP_KOTLIN_BUILD=YES
+          device=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"] == "iPhone 17"))')
+          echo "device=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" build/sim/Build/Products/Debug-iphonesimulator/SimpMusic.app
+          mkdir -p shots
+          xcrun simctl launch "$device" com.umutlab.umtmusic -AppleLanguages '(tr)'
+          sleep 40
+          xcrun simctl io "$device" screenshot shots/home.png
+          # Still running: a crash after launch would pass unnoticed otherwise.
+          xcrun simctl spawn "$device" launchctl list | grep com.umutlab.umtmusic
+      - name: Notification link on a cold start
+        run: |
+          set -euo pipefail
+          xcrun simctl terminate "$device" com.umutlab.umtmusic
+          xcrun simctl openurl "$device" simpmusic://notification
+          sleep 20
+          xcrun simctl io "$device" screenshot shots/link.png
+      - name: AVPlayer playback test
+        run: python3 scripts/verify-ios-playback.py --device "$device"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator
+          path: |
+            shots/*.png
+            /tmp/simpmusic-smoke*.log
+            ~/Library/Logs/DiagnosticReports/SimpMusic*
+            core/service/*/build/test-results/iosSimulatorArm64Test/*.xml

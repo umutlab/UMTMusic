@@ -24,8 +24,8 @@ if not args.device:
                         for device in devices if device["state"] == "Booted"), None)
 if not args.device:
     parser.error("Boot an iOS simulator first")
-container = Path(simctl("get_app_container", args.device, "com.maxrave.simpmusic", "data"))
-report = container / "Documents/SimpMusic/ios-playback-smoke.txt"
+container = Path(simctl("get_app_container", args.device, "com.umutlab.umtmusic", "data"))
+report = container / "Library/Application Support/SimpMusic/ios-playback-smoke.txt"
 report.unlink(missing_ok=True)
 url = args.url
 if not url:
@@ -36,7 +36,7 @@ if not url:
                                   for i in range(22050 * 30)))
     url = fixture.as_uri()
 simctl("launch", "--terminate-running-process", "--stdout=/tmp/simpmusic-smoke.log",
-       "--stderr=/tmp/simpmusic-smoke-error.log", args.device, "com.maxrave.simpmusic",
+       "--stderr=/tmp/simpmusic-smoke-error.log", args.device, "com.umutlab.umtmusic",
        "--playback-smoke-test", url)
 for _ in range(90):
     if report.exists():

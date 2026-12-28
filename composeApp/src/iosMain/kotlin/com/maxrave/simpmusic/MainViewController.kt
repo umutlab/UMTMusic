@@ -67,7 +67,8 @@ import com.maxrave.simpmusic.utils.SmallerArtworkInterceptor
 
 private var initialized = false
 
-private fun initializeIosApp() {
+/** Main thread only. Also from background refreshes and links, which can come before any screen exists. */
+internal fun initializeIosApp() {
     if (initialized) return
     // Already done by iosAppDidLaunch on a normal launch; it runs once per process, so this is free.
     com.maxrave.data.io.migrateIosStorage()
@@ -96,7 +97,7 @@ private fun initializeIosApp() {
 private fun startIosKoin() {
     startKoin {
         loadAllModules(AppIdentity(
-            applicationId = "com.maxrave.simpmusic",
+            applicationId = "com.umutlab.umtmusic",
             versionName = BuildKonfig.versionName,
             platform = "iOS " + UIDevice.currentDevice.systemVersion,
             // A Debug framework reads remote-config-dev.json and the _dev keys, like an Android debug build.
