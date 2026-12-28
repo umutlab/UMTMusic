@@ -12,12 +12,21 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 env:
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   # The 7 GB runner: with the release cache the framework links at about 2.4 GB of heap.
   GRADLE_LIMITS: --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC"
 jobs:
   ipa:
-    runs-on: xcode-27
+    # The same IPA on three images: GitHub is often short of Apple Silicon machines, and whichever is free first will do.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: xcode-27, xcode: '27.2' }
+          - { runner: macos-26, xcode: '26.6' }
+          - { runner: macos-15, xcode: '26.3' }
+    runs-on: ${{ matrix.runner }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
@@ -71,11 +80,13 @@ jobs:
           (cd dist && shasum -a 256 "$name" | tee "$name.sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: UMTMusic-ios-unsigned
+          name: UMTMusic-ios-unsigned-${{ matrix.runner }}
           path: dist/*
           if-no-files-found: error
   simulator:
-    runs-on: xcode-27
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
