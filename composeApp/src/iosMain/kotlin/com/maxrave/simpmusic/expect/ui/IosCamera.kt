@@ -17,11 +17,13 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
-import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
-import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_queue_create
+
+// Serial, so a scanner closed right after it opened stops the camera after starting it, never before.
+private val cameraQueue = dispatch_queue_create("com.umutlab.umtmusic.camera", null)
 
 internal fun cameraAuthorized(): Boolean = AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo) == AVAuthorizationStatusAuthorized
 
@@ -112,10 +114,10 @@ internal fun QrScanner(
                 output.metadataObjectTypes = listOf(AVMetadataObjectTypeQRCode)
             }
             // startRunning blocks until the camera is up; keep it off the main thread.
-            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.toLong(), 0u)) { session.startRunning() }
+            dispatch_async(cameraQueue) { session.startRunning() }
         }
         onDispose {
-            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.toLong(), 0u)) { session.stopRunning() }
+            dispatch_async(cameraQueue) { session.stopRunning() }
         }
     }
 

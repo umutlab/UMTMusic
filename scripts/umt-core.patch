@@ -1044,3 +1044,183 @@ index c817510..b539ba9 100644
              install(HttpSend) {
                  maxSendCount = 100
              }
+diff --git a/data/src/iosMain/kotlin/com/maxrave/data/player/AvPlayerAdapter.kt b/data/src/iosMain/kotlin/com/maxrave/data/player/AvPlayerAdapter.kt
+index 7b7e142..c5a491f 100644
+--- a/data/src/iosMain/kotlin/com/maxrave/data/player/AvPlayerAdapter.kt
++++ b/data/src/iosMain/kotlin/com/maxrave/data/player/AvPlayerAdapter.kt
+@@ -202,8 +202,11 @@ class AvPlayerAdapter internal constructor(
+                 // Pause for real, so the UI and the next Play agree with what is heard: an app that
+                 // takes the session for good (Apple Music) never sends the matching "ended".
+                 audioSessionActive = false
+-                resumeAfterInterruption = playWhenReady
+-                playWhenReady = false
++                // A Cast receiver plays on by itself: a call on the phone does not concern it.
++                if (!remoteActive) {
++                    resumeAfterInterruption = playWhenReady
++                    playWhenReady = false
++                }
+             } else {
+                 val options = (notification?.userInfo?.get(AVAudioSessionInterruptionOptionKey) as? NSNumber)?.unsignedLongValue ?: 0uL
+                 val resume = resumeAfterInterruption && options and AVAudioSessionInterruptionOptionShouldResume != 0uL
+@@ -215,7 +218,7 @@ class AvPlayerAdapter internal constructor(
+             NSOperationQueue.mainQueue) { notification ->
+             val reason = (notification?.userInfo?.get(AVAudioSessionRouteChangeReasonKey) as? NSNumber)?.unsignedLongValue
+             publishOutputs()
+-            if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) pause()
++            if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable && !remoteActive) pause()
+         }
+         observers += notifications.addObserverForName(AVAudioSessionMediaServicesWereResetNotification, null,
+             NSOperationQueue.mainQueue) {
+@@ -809,12 +812,17 @@ class AvPlayerAdapter internal constructor(
+         speedRatio: Float,
+         pitchRatio: Float,
+     ) {
++        val media = items.getOrNull(nextIndex) ?: return
+         val requestGeneration = generation
+         val outgoing = currentDeck
+         val incoming = otherDeck
+ 
+-        // The sleep timer can be set while the next track is getting ready.
+-        fun stillWanted() = requestGeneration == generation && playWhenReady && !released && !crossfadeHeldBySleepTimer
++        // While the next track is getting ready the sleep timer can be set, and the queue, shuffle or
++        // repeat changed so that another track comes next.
++        fun stillWanted() =
++            requestGeneration == generation && playWhenReady && !released && !crossfadeHeldBySleepTimer &&
++                repeatMode != PlayerConstants.REPEAT_MODE_ONE &&
++                nextIndexOrNull()?.let(items::getOrNull)?.mediaId == media.mediaId
+ 
+         fun dropIncoming(giveUp: Boolean) {
+             incoming.stop()
+@@ -822,7 +830,6 @@ class AvPlayerAdapter internal constructor(
+         }
+         crossfadeJob =
+             scope.launch {
+-                val media = items.getOrNull(nextIndex) ?: return@launch
+                 val source =
+                     try {
+                         openSource(media, wantsVideo = false)
+@@ -914,7 +921,8 @@ class AvPlayerAdapter internal constructor(
+                 // Hand over: from here the incoming deck is "current", as Desktop does at the start of a fade.
+                 deckIndex = engineDecks.indexOf(incoming)
+                 fadingDeck = outgoing
+-                index = nextIndex
++                // Where it stands now: the queue may have moved since the fade was asked for.
++                index = nextIndexOrNull() ?: nextIndex
+                 currentMediaItem?.let { pinnedNextItems.remove(it) }
+                 setState(PlayerConstants.STATE_READY)
+                 listeners.toList().forEach { it.onCrossfadeStateChanged(true) }
+@@ -1032,6 +1040,9 @@ class AvPlayerAdapter internal constructor(
+             if (backend == Backend.ENGINE) currentDeck.seek(0) else videoPlayer.seekToTime(CMTimeMakeWithSeconds(0.0, 1000))
+             setState(PlayerConstants.STATE_READY)
+         }
++        // Stopped by an error (a call held the audio session, the engine did not start): the track is loaded
++        // again where it was, since nothing else leaves the idle state while a track is in place.
++        if (state == PlayerConstants.STATE_IDLE && backend != Backend.NONE) load(currentPosition)
+         playWhenReady = true
+         if (backend == Backend.NONE && loadJob?.isActive != true) prepare()
+     }
+diff --git a/data/src/iosMain/kotlin/com/maxrave/data/player/IosAudioCache.kt b/data/src/iosMain/kotlin/com/maxrave/data/player/IosAudioCache.kt
+index 0a818b0..9fe46d3 100644
+--- a/data/src/iosMain/kotlin/com/maxrave/data/player/IosAudioCache.kt
++++ b/data/src/iosMain/kotlin/com/maxrave/data/player/IosAudioCache.kt
+@@ -187,9 +187,9 @@ internal class IosAudioCache(
+         videoId: String,
+         remoteUrl: String,
+     ) {
+-        val entry =
+-            lock.withLock {
+-                val existing = entries[videoId]
++        lock.withLock {
++            val existing = entries[videoId]
++            val entry =
+                 if (existing != null) {
+                     // One file holds one stream: a link for another one never carries on its bytes.
+                     val newItag = itagOfUrl(remoteUrl)
+@@ -204,46 +204,51 @@ internal class IosAudioCache(
+                 } else {
+                     Entry(videoId, remoteUrl).also { entries[videoId] = it }
+                 }
++            // Under the lock, so a second caller always sees the fill that is already running.
++            entry.filler = scope.launch { grow(entry, videoId) }
++        }
++    }
++
++    private suspend fun CoroutineScope.grow(
++        entry: Entry,
++        videoId: String,
++    ) {
++        val partial = partialFile(videoId)
++        try {
++            if (entry.restart) {
++                fileSystem().delete(partial, mustExist = false)
++                entry.contentLength = -1
++                entry.restart = false
+             }
+-        entry.filler =
+-            scope.launch {
+-                val partial = partialFile(videoId)
++            if (!fileSystem().exists(partial)) NSFileManager.defaultManager.createFileAtPath(partial.toString(), null, null)
++            entry.filled = fileSystem().metadataOrNull(partial)?.size ?: 0L
++            if (entry.filled == 0L) entry.itag = itagOfUrl(entry.url)
++            while (isActive) {
++                if (entry.contentLength in 0..entry.filled) break
++                val (data, total) = fetchRange(entry.url, entry.filled, entry.filled + CHUNK - 1)
++                if (total != null) entry.contentLength = total
++                if (data.length.toLong() == 0L) break
++                val handle = NSFileHandle.fileHandleForWritingAtPath(partial.toString()) ?: error("Cannot open cache file")
+                 try {
+-                    if (entry.restart) {
+-                        fileSystem().delete(partial, mustExist = false)
+-                        entry.contentLength = -1
+-                        entry.restart = false
+-                    }
+-                    if (!fileSystem().exists(partial)) NSFileManager.defaultManager.createFileAtPath(partial.toString(), null, null)
+-                    entry.filled = fileSystem().metadataOrNull(partial)?.size ?: 0L
+-                    if (entry.filled == 0L) entry.itag = itagOfUrl(entry.url)
+-                    while (isActive) {
+-                        if (entry.contentLength in 0..entry.filled) break
+-                        val (data, total) = fetchRange(entry.url, entry.filled, entry.filled + CHUNK - 1)
+-                        if (total != null) entry.contentLength = total
+-                        if (data.length.toLong() == 0L) break
+-                        val handle = NSFileHandle.fileHandleForWritingAtPath(partial.toString()) ?: error("Cannot open cache file")
+-                        try {
+-                            handle.seekToOffset(entry.filled.toULong(), null)
+-                            if (!handle.writeData(data, null)) error("Cannot write cache file")
+-                        } finally {
+-                            handle.closeAndReturnError(null)
+-                        }
+-                        // The first chunk holds the moov; repair it before the loader may serve it.
+-                        if (entry.filled == 0L) repairFragmentedDurations(partial)
+-                        entry.filled += data.length.toLong()
+-                    }
+-                    if (entry.contentLength > 0 && entry.filled >= entry.contentLength) {
+-                        val complete = directory / (key(videoId) + COMPLETE)
+-                        fileSystem().atomicMove(partial, complete)
+-                        enforceLimit(keep = videoId)
+-                    }
+-                } catch (cancelled: CancellationException) {
+-                    throw cancelled
+-                } catch (error: Exception) {
+-                    Logger.w(TAG, "Cache fill stopped for $videoId at ${entry.filled}/${entry.contentLength}: ${error.message}")
++                    handle.seekToOffset(entry.filled.toULong(), null)
++                    if (!handle.writeData(data, null)) error("Cannot write cache file")
++                } finally {
++                    handle.closeAndReturnError(null)
+                 }
++                // The first chunk holds the moov; repair it before the loader may serve it.
++                if (entry.filled == 0L) repairFragmentedDurations(partial)
++                entry.filled += data.length.toLong()
++            }
++            if (entry.contentLength > 0 && entry.filled >= entry.contentLength) {
++                val complete = directory / (key(videoId) + COMPLETE)
++                fileSystem().atomicMove(partial, complete)
++                enforceLimit(keep = videoId)
+             }
++        } catch (cancelled: CancellationException) {
++            throw cancelled
++        } catch (error: Exception) {
++            Logger.w(TAG, "Cache fill stopped for $videoId at ${entry.filled}/${entry.contentLength}: ${error.message}")
++        }
+     }
+ 
+     private suspend fun enforceLimit(keep: String) {
