@@ -1,2 +1,3 @@
 scripts/umt-prepare.sh text eol=lf
 scripts/umt-core.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+scripts/build-ios-ipa.sh text eol=lf

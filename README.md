@@ -10,7 +10,7 @@ UMTMusic, [SimpMusic](https://github.com/maxrave-dev/SimpMusic) 2.9.0 tabanlı b
 
 iOS 16 veya üstü gerekir. iOS sürümü Android ile aynı Kotlin ve Compose kodunu kullanır. Ses AVFoundation ile çalınır.
 
-[UMTMusic iOS iş akışı](https://github.com/umutlab/UMTMusic/actions/workflows/ios.yml) imzasız bir IPA üretir. Başarılı bir çalışmanın sayfasından adı `UMTMusic-ios-unsigned` ile başlayan dosyalardan birini indirip arşivden çıkarın (GitHub oturumu gerekir). IPA'yı Sideloadly veya AltStore gibi bir araçla kendi Apple hesabınızla imzalayarak yükleyin. Ücretsiz Apple hesabıyla yapılan imza 7 gün geçerlidir, sonra yeniden imzalamak gerekir.
+[UMTMusic iOS iş akışı](https://github.com/umutlab/UMTMusic/actions/workflows/ios.yml) imzasız bir IPA üretir. Başarılı bir çalışmanın sayfasından adı `UMTMusic-ios-unsigned` ile başlayan dosyalardan birini indirip arşivden çıkarın (GitHub oturumu gerekir). GitHub'da boş Mac yoksa aynı derleme [`codemagic.yaml`](codemagic.yaml) ile Codemagic'te elle başlatılabilir. IPA'yı Sideloadly veya AltStore gibi bir araçla kendi Apple hesabınızla imzalayarak yükleyin. Ücretsiz Apple hesabıyla yapılan imza 7 gün geçerlidir, sonra yeniden imzalamak gerekir.
 
 Yedek dosyaları oturum bilgilerinizi içerir. Kimseyle paylaşmayın.
 
